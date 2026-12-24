@@ -1,0 +1,110 @@
+"""Everything that runs over SSH.
+
+Nothing the user types on the command line is ever put into a remote command.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+from pathlib import Path
+
+from . import RtcError
+
+# "tracker" is left out on purpose: tracker URLs can contain a private passkey.
+QUERY_FIELDS = (
+    "name,hash,is_open,is_active,is_complete,d_hashing,message,size,done,uploaded,"
+    "ratio,d_creation_date,custom_addtime,directory,path,alias,down,is_multi_file"
+)
+NO_MATCH_EXIT = 44
+
+SSH_OPTIONS = ["-o", "ConnectTimeout=15"]
+
+
+def _run(argv: list[str]) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except FileNotFoundError:
+        raise RtcError(f"'{argv[0]}' was not found on this computer") from None
+
+
+def ssh(host: str, command: str) -> subprocess.CompletedProcess:
+    return _run(["ssh", *SSH_OPTIONS, host, command])
+
+
+def _failure(what: str, result: subprocess.CompletedProcess) -> RtcError:
+    detail = result.stderr.strip() or "no error message"
+    return RtcError(f"{what} failed (exit {result.returncode}): {detail}")
+
+
+def query_command(rtcontrol: str) -> str:
+    return f"{shlex.quote(rtcontrol)} -q // --json -o {QUERY_FIELDS}"
+
+
+def query(host: str, rtcontrol: str) -> list[dict]:
+    result = ssh(host, query_command(rtcontrol))
+    if result.returncode == NO_MATCH_EXIT:
+        return []
+    if result.returncode != 0:
+        raise _failure("Query", result)
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        raise RtcError(
+            "rtcontrol did not return JSON. "
+            f"{result.stderr.strip() or 'Does your remote shell print a banner?'}"
+        ) from None
+    if not isinstance(data, list):
+        raise RtcError("rtcontrol returned JSON that is not a list")
+    return data
+
+
+def list_files(host: str, path: str) -> list[tuple[str, int]]:
+    """Return (relative name, size) for a file or for every file in a directory.
+
+    A single file has the relative name "". The path comes from rtorrent and is
+    shell-quoted.
+    """
+    result = ssh(host, f"find {shlex.quote(path)} -type f -printf '%s %P\\0'")
+    if result.returncode != 0:
+        raise _failure("Listing files", result)
+    files = []
+    for record in result.stdout.split("\0"):
+        if record:
+            size, _, name = record.partition(" ")
+            files.append((name, int(size)))
+    return files
+
+
+def flush(host: str, watch_dir: str) -> None:
+    command = f"find {shlex.quote(watch_dir)} -maxdepth 1 -type f -name '*.torrent' -delete"
+    result = ssh(host, command)
+    if result.returncode != 0:
+        raise _failure("Flush", result)
+
+
+def upload(host: str, watch_dir: str, local: Path, name: str) -> None:
+    """Copy to a temporary non-.torrent name, then rename into place.
+
+    rtorrent only picks up *.torrent, so it never reads a partial file.
+    """
+    partial = f"{watch_dir}/{name}.part"
+    final = f"{watch_dir}/{name}"
+    try:
+        result = _run(["scp", "-q", *SSH_OPTIONS, str(local), f"{host}:{partial}"])
+        if result.returncode != 0:
+            raise _failure("Upload", result)
+        result = ssh(host, f"mv -- {shlex.quote(partial)} {shlex.quote(final)}")
+        if result.returncode != 0:
+            raise _failure("Rename", result)
+    except BaseException:
+        # Remove only the partial file that this upload created.
+        ssh(host, f"rm -f -- {shlex.quote(partial)}")
+        raise

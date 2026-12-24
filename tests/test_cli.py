@@ -1,0 +1,214 @@
+import io
+import json
+import urllib.error
+
+import pytest
+
+from conftest import DOWNLOADS, HOSTNAME, SSH_HOST, USER, USERPATH, record
+from rtc import download, remote, upload
+from rtc.cli import main
+from rtc.config import load_config
+
+
+def test_config_ignores_shell_hostname():
+    config = load_config()
+    assert config.hostname == HOSTNAME
+    assert config.http_pswd == "p$w#d"
+    assert "p$w#d" not in repr(config)
+
+
+def test_server_paths_come_from_env():
+    config = load_config()
+    assert config.ssh_host == SSH_HOST
+    assert config.rtcontrol == f"{USERPATH}/{USER}/bin/rtcontrol"
+    assert config.watch_dir == f"{DOWNLOADS}/watch/rtorrent"
+
+
+def test_server_paths_can_be_overridden(env_file):
+    env_file.write_text(env_file.read_text() + "RTCONTROL=/opt/rtcontrol\nWATCH_DIR=/srv/watch/\n")
+    config = load_config()
+    assert (config.rtcontrol, config.watch_dir) == ("/opt/rtcontrol", "/srv/watch")
+
+
+@pytest.mark.parametrize("host", ["box.example", "../x@box.example", "@box.example"])
+def test_ssh_host_needs_a_safe_user(host, env_file, fake_ssh):
+    env_file.write_text(env_file.read_text().replace(SSH_HOST, host))
+    assert main(["--flush"]) == 1
+    assert fake_ssh.calls == []
+
+
+def test_list_queries_once_and_never_sends_input(fake_ssh, capsys):
+    fake_ssh.records = [record(name="Keep me"), record(name="Other")]
+    assert main(["-n", "keep; rm -rf /", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    assert len(fake_ssh.calls) == 1
+    assert fake_ssh.calls[0][-1] == remote.query_command(load_config().rtcontrol)
+    fields = remote.QUERY_FIELDS.split(",")
+    assert "tracker" not in fields and "active" not in fields
+
+
+@pytest.mark.parametrize("flag", ["-a", "-all", "--all"])
+def test_all_flags(flag, fake_ssh, capsys):
+    fake_ssh.records = [record()]
+    assert main([flag, "--format", "json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)) == 1
+
+
+def test_exit_44_means_no_matches(fake_ssh, capsys):
+    fake_ssh.returncode = 44
+    assert main(["-a", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_other_exit_codes_show_the_message(fake_ssh, capsys):
+    fake_ssh.returncode = 1
+    fake_ssh.stderr = "cannot find socket"
+    assert main(["-a"]) == 1
+    assert "cannot find socket" in capsys.readouterr().err
+
+
+def test_warnings_on_stderr_do_not_break_json(fake_ssh, capsys):
+    fake_ssh.records = [record()]
+    fake_ssh.stderr = "WARNING something"
+    assert main(["-a", "--format", "json"]) == 0
+    json.loads(capsys.readouterr().out)
+
+
+def test_upload_renames_after_copy(fake_ssh, tmp_path):
+    torrent = tmp_path / "My Show; $(x).torrent"
+    torrent.write_bytes(b"d4:infoe")
+    assert main(["-t", str(torrent)]) == 0
+    scp, mv = fake_ssh.calls
+    assert scp[0] == "scp" and scp[-1].endswith(".torrent.part")
+    assert mv[-1].startswith("mv -- ") and mv[-1].endswith(".torrent")
+    assert "$(" not in mv[-1] and " Show" not in mv[-1]
+
+
+def test_one_bad_torrent_does_not_stop_others(fake_ssh, tmp_path, capsys):
+    html = tmp_path / "page.torrent"
+    html.write_bytes(b"<html>login</html>")
+    good = tmp_path / "good.torrent"
+    good.write_bytes(b"de")
+    assert main(["-t", str(html), str(tmp_path / "missing"), str(good)]) == 1
+    assert [c[0] for c in fake_ssh.calls] == ["scp", "ssh"]
+    assert "not a torrent" in capsys.readouterr().err
+
+
+def test_failed_copy_removes_partial_file(fake_ssh, tmp_path):
+    good = tmp_path / "good.torrent"
+    good.write_bytes(b"de")
+    fake_ssh.fail = lambda argv: argv[0] == "scp"
+    assert main(["-t", str(good)]) == 1
+    assert fake_ssh.calls[-1][-1].startswith("rm -f -- ")
+    assert not any(c[-1].startswith("mv ") for c in fake_ssh.calls)
+
+
+@pytest.mark.parametrize("url", [
+    "https://tracker.test/dl/SECRET?passkey=SECRET",
+    "https://SECRET:SECRET@tracker.test/SECRET",
+    "https://tracker.test/SECRET with space\n",
+    "htps://tracker.test/SECRET",
+])
+def test_urls_are_never_printed_in_full(url, monkeypatch, capsys):
+    def refuse(request, timeout):
+        raise urllib.error.URLError(f"failed for {request.full_url}")
+
+    monkeypatch.setattr(upload.urllib.request, "urlopen", refuse)
+    assert main(["-t", url]) == 1
+    captured = capsys.readouterr()
+    assert "SECRET" not in captured.out + captured.err
+
+
+def test_url_upload(fake_ssh, monkeypatch, capsys):
+    monkeypatch.setattr(upload.urllib.request, "urlopen",
+                        lambda request, timeout: io.BytesIO(b"d4:infoe"))
+    assert main(["-t", "https://tracker.test/SECRET.torrent"]) == 0
+    assert "SECRET" not in capsys.readouterr().out + str(fake_ssh.calls)
+
+
+def test_flush_runs_before_upload(fake_ssh, tmp_path):
+    good = tmp_path / "good.torrent"
+    good.write_bytes(b"de")
+    assert main(["-t", str(good), "--flush"]) == 0
+    assert "-delete" in fake_ssh.calls[0][-1]
+    assert fake_ssh.calls[1][0] == "scp"
+
+
+def test_listing_cannot_be_mixed_with_flush(fake_ssh):
+    with pytest.raises(SystemExit):
+        main(["-a", "--flush"])
+    assert fake_ssh.calls == []
+
+
+class Response(io.BytesIO):
+    status = 200
+
+
+def test_get_downloads_multi_file_item_with_auth(fake_ssh, monkeypatch, tmp_path):
+    seen = []
+
+    def serve(request, timeout):
+        seen.append(request)
+        return Response(b"hello")
+
+    def ssh(argv, **kwargs):
+        fake_ssh.stdout = "5 sub/a b.txt\0" if "find " in argv[-1] else None
+        return fake_ssh(argv, **kwargs)
+
+    fake_ssh.records = [record(name="Show", path=f"{DOWNLOADS}/Show", is_multi_file=True)]
+    monkeypatch.setattr(remote.subprocess, "run", ssh)
+    monkeypatch.setattr(download.urllib.request, "urlopen", serve)
+
+    assert main(["-n", "show", "--get", "-o", str(tmp_path / "out")]) == 0
+    assert (tmp_path / "out" / "Show" / "sub" / "a b.txt").read_bytes() == b"hello"
+    assert seen[0].full_url == f"{HOSTNAME}/{USER}/downloads/Show/sub/a%20b.txt"
+    assert seen[0].unredirected_hdrs["Authorization"].startswith("Basic ")
+
+
+def test_get_resumes_a_partial_file(monkeypatch, tmp_path):
+    class Partial(Response):
+        status = 206
+
+    (tmp_path / "f.part").write_bytes(b"hel")
+
+    def serve(request, timeout):
+        assert request.get_header("Range") == "bytes=3-"
+        return Partial(b"lo")
+
+    monkeypatch.setattr(download.urllib.request, "urlopen", serve)
+    download.fetch_file("https://x.test/f", tmp_path / "f", 5, "Basic x", lambda n: None)
+    assert (tmp_path / "f").read_bytes() == b"hello"
+
+
+def test_get_refuses_unsafe_names(tmp_path):
+    with pytest.raises(download.RtcError):
+        download.local_path(tmp_path, "Show", "../../evil")
+
+
+def test_get_asks_before_several_items(fake_ssh, monkeypatch, tmp_path):
+    fake_ssh.records = [record(name="a1"), record(name="a2")]
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert main(["-n", "a", "--get", "-o", str(tmp_path)]) == 1
+    assert len(fake_ssh.calls) == 1
+
+
+def test_get_needs_name():
+    with pytest.raises(SystemExit):
+        main(["-a", "--get"])
+
+
+def test_get_by_id_picks_one_item(fake_ssh, capsys):
+    fake_ssh.records = [record(name="one", hash="ABCD1111" + "0" * 32),
+                        record(name="two", hash="ABCD2222" + "0" * 32)]
+    assert main(["-i", "abcd2", "--format", "json"]) == 0
+    assert [i["name"] for i in json.loads(capsys.readouterr().out)] == ["two"]
+
+
+@pytest.mark.parametrize("value, message", [
+    ("abc", "too short"), ("ffff", "no item"), ("abcd", "matches 2 items"),
+])
+def test_bad_ids_are_refused_before_any_download(value, message, fake_ssh, capsys):
+    fake_ssh.records = [record(hash="ABCD1111"), record(hash="ABCD2222")]
+    assert main(["-i", value, "--get"]) == 1
+    assert message in capsys.readouterr().err
+    assert len(fake_ssh.calls) == 1
