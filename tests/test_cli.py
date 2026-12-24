@@ -275,7 +275,7 @@ def watching(monkeypatch, steps):
     console = Console(width=120, force_terminal=True, record=True)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     monkeypatch.setattr(cli, "watch",
-                        lambda fetch, interval: real(fetch, interval, console, sleep))
+                        lambda fetch, interval, **kw: real(fetch, interval, console, sleep, **kw))
     return console
 
 
@@ -368,3 +368,59 @@ def test_a_failed_seed_count_still_lists(fake_ssh, capsys):
     fake_ssh.stdout = json.dumps([record()]) + "\n\n" + remote.SEEDS_MARKER + "\n"
     assert main(["--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["seeds"] is None
+
+
+def mixed():
+    return [record(name="Busy", hash="A" * 40, is_complete=False),
+            record(name="Finished", hash="B" * 40),
+            record(name="Broken", hash="C" * 40, message="Unregistered torrent")]
+
+
+def names(capsys):
+    return sorted(i["name"] for i in json.loads(capsys.readouterr().out))
+
+
+def test_active_lists_incomplete_items(fake_ssh, capsys):
+    fake_ssh.records = mixed()
+    assert main(["--active", "--format", "json"]) == 0
+    assert names(capsys) == ["Busy"]
+    assert main(["--active", "-n", "finished", "--format", "json"]) == 0
+    assert names(capsys) == []
+
+
+@pytest.mark.parametrize("flags,shown", [
+    ([], {"Busy"}),
+    (["--active"], {"Busy"}),
+    (["-s", "size"], {"Busy"}),
+    (["-a"], {"Busy", "Finished", "Broken"}),
+    (["-e"], {"Broken"}),
+    (["-n", "finished"], {"Finished"}),
+    (["-i", "bbbbbbbb"], {"Finished"}),
+])
+def test_watch_shows_the_filtered_list(flags, shown, fake_ssh, monkeypatch):
+    fake_ssh.records = mixed()
+    console = watching(monkeypatch, [])
+    assert main(["-w", *flags]) == 0
+    text = console.export_text()
+    assert {n for n in ("Busy", "Finished", "Broken") if n in text} == shown
+    assert "ETA" in text and f"Items: {len(shown)}." in text
+
+
+def test_watch_with_no_matches(fake_ssh, monkeypatch):
+    fake_ssh.records = mixed()
+    console = watching(monkeypatch, [])
+    assert main(["-w", "-n", "zzz"]) == 0
+    assert "No matching items." in console.export_text()
+
+
+def test_printing_once_uses_the_same_filters(fake_ssh, capsys):
+    fake_ssh.records = mixed()
+    assert main(["-w", "-e", "--once", "--format", "json"]) == 0
+    assert names(capsys) == ["Broken"]
+
+
+@pytest.mark.parametrize("argv", [["--active", "-a"], ["--active", "--flush"]])
+def test_bad_active_arguments(argv, fake_ssh):
+    with pytest.raises(SystemExit):
+        main(argv)
+    assert fake_ssh.calls == []

@@ -16,7 +16,7 @@ machine needs.
 
 ## Rules for changes
 
-- **Removal is only `-d` and `-dd`.** They need `-i`, `-n`, `-e` or `--tracker`, never `--all`, ask
+- **Removal is only `-d` and `-dd`.** They need `-i`, `-n`, `-e`, `--tracker` or `--active`, never `--all`, ask
   before acting, and send one full info hash per command. There is no stop.
 - **Do not delete, upload or flush on the real server without the owner's permission.**
   Listing is read-only and safe.
@@ -142,17 +142,19 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   is a hyperlink to the item's URL; a tracker message sits indented below it.
 
 ### watch
-- `cli.watch_downloads(...)`: opens `remote.shared_connection` (ssh
+- `cli.watch_items(...)`: opens `remote.shared_connection` (ssh
   ControlMaster) and passes a fetch function to `watch`. Only its first query
   may prompt for a password; later ones use `BatchMode` and a 30s timeout.
 - `watch(fetch, interval, ...)`: redraws with rich `Live` until Ctrl+C. The first
   failure is raised; later ones keep the last results on screen.
 - `Tracker.pick(items)`: incomplete items, plus ones that finished while watched,
-  plus ones added since a `-t` upload started.
+  plus ones added since a `-t` upload started. Used only for `--active`; other
+  watched lists show exactly what the filters match.
 
 `-w` watches only when stdout is a terminal, the format is `table` and neither
-`--once` nor `--get` is given. It is the only list option allowed with `-t` and
-`--flush`. `Item.down` is bytes per second; `Item.eta` is derived from it.
+`--once` nor `--get` is given. With no filter and no `-a` it turns on `--active`.
+It and `--active` are the only list options allowed with `-t` and `--flush`
+(`--active` only together with `-w`). `Item.down` is bytes per second; `Item.eta` is derived from it.
 
 ### upload
 - `add_torrents(host, watch_dir, sources)`: handles each source on its own and returns the

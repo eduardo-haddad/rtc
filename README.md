@@ -98,9 +98,11 @@ rtc
 | `rtc -e` | items with a message, such as "Unregistered torrent" |
 | `rtc --tracker example.org` | items from that tracker (full name, ignores case) |
 | `rtc --show-trackers` | tracker names, each one once |
-| `rtc -w` | watch incomplete items (stopped and paused too) until Ctrl+C |
+| `rtc --active` | incomplete items (stopped and paused too) |
+| `rtc -w` | watch incomplete items until Ctrl+C |
+| `rtc -e -w` | watch any filtered list (`-a -w` for everything) |
 | `rtc -w --interval 2` | refresh every 2 seconds (default: 5) |
-| `rtc -w --once` | list incomplete items once |
+| `rtc -w --once` | print the watched list once |
 | `rtc -t file.torrent -w` | add, then watch |
 | `rtc -s asc` | oldest added first (default: newest first) |
 | `rtc -s size` | largest first |
@@ -115,10 +117,12 @@ rtc
 | `rtc -i 1a2b3c4d -d` | remove from rtorrent, keep the data (`--delete`) |
 | `rtc -i 1a2b3c4d -dd` | remove and **delete the data files** (`--delete-data`) |
 
-`-w` redraws one table in place, showing speed and time remaining, over a single
-SSH connection. If a refresh fails, the last results stay on screen. Items that
-finish while you watch stay listed. When piped, or with `--format json` or
-`pretty`, `-w` prints once.
+`-w` watches whatever the filters match. With no filter it watches `--active`,
+and items that finish while you watch stay listed. It redraws one table in
+place, showing speed and time remaining, over a single SSH connection. If a
+refresh fails, the last results stay on screen. A list longer than the terminal
+is cut off at the bottom. When piped, or with `--format json` or `pretty`, `-w`
+prints once.
 
 Seeds is the number the tracker last reported, not the peers you are connected
 to. `-` means unknown.
@@ -131,7 +135,7 @@ paths and creation dates.
 files over SSH, resumes partial downloads (`*.part`), skips incomplete items,
 and asks before downloading more than one match (`--yes` skips the question).
 
-`-d` and `-dd` act on every item matched by `-i`, `-n`, `-e` or `--tracker`, and
+`-d` and `-dd` act on every item matched by `-i`, `-n`, `-e`, `--tracker` or `--active`, and
 refuse to run without one of them or with `--all`. They list the matches and ask first, even
 for a single item; `--yes` skips the question. Deleted data cannot be recovered.
 `-dd` warns when a matched item may share files with one you are keeping.

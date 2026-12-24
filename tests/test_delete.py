@@ -183,3 +183,9 @@ def test_refused_tracker_combinations(args, server):
     with pytest.raises(SystemExit):
         main(args)
     assert server.calls == [] and server.removals == []
+
+
+def test_delete_by_active_filter(server):
+    server.records[1]["is_complete"] = False
+    assert main(["-d", "--active", "-y"]) == 0
+    assert len(server.removals) == 1 and server.removals[0].endswith(TWO)

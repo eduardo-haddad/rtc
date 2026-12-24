@@ -40,20 +40,23 @@ class Tracker:
         return shown
 
 
-def view(items: list[Item], width: int, interval: int, updated: str, error: str):
+def view(items: list[Item], width: int, interval: int, updated: str, error: str,
+         empty: str = "No matching items."):
     # The status lines come first, so a long list cannot push them off screen.
-    parts = [Text(f"Updated {updated}, every {interval}s. Ctrl+C to quit.", style="dim")]
+    parts = [Text(f"Updated {updated}, every {interval}s. Items: {len(items)}. Ctrl+C to quit.",
+                  style="dim")]
     if error:
         parts.append(Text(f"Refresh failed, showing the last results: {clean(error)}",
                           style="red"))
-    parts.append(build_watch_table(items, width) if items else Text("No incomplete items."))
+    parts.append(build_watch_table(items, width) if items else Text(empty))
     # Ctrl+C echoes "^C"; an empty last line stops that from shifting the redraw.
     parts.append(Text(""))
     return Group(*parts)
 
 
 def watch(fetch: Callable[[], list[Item]], interval: int, console: Console | None = None,
-          sleep: Callable[[float], None] = time.sleep) -> None:
+          sleep: Callable[[float], None] = time.sleep,
+          empty: str = "No matching items.") -> None:
     """Call fetch() every "interval" seconds and redraw, until Ctrl+C.
 
     A failure on the first call is raised. Later failures keep the last results.
@@ -65,7 +68,8 @@ def watch(fetch: Callable[[], list[Item]], interval: int, console: Console | Non
     with Live(console=console, auto_refresh=False, vertical_overflow="ellipsis") as live:
         try:
             while True:
-                live.update(view(items, console.width, interval, updated, error), refresh=True)
+                live.update(view(items, console.width, interval, updated, error, empty),
+                            refresh=True)
                 sleep(interval)
                 try:
                     items = fetch()

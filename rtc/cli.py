@@ -35,8 +35,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="items from this tracker (full name, ignores case)")
     show.add_argument("--show-trackers", action="store_true",
                       help="list the tracker names, each one once")
+    show.add_argument("--active", action="store_true",
+                      help="items that are not complete, including stopped and paused")
     show.add_argument("-w", "--watch", action="store_true", dest="watching",
-                      help="watch items that are not complete, until Ctrl+C")
+                      help="watch the filtered items until Ctrl+C (default: --active)")
     show.add_argument("-a", "-all", "--all", action="store_true", help="all items (the default)")
     show.add_argument("-s", "--sort", nargs="+", choices=["added", "size", "asc", "desc"],
                       default=[], metavar="WORD",
@@ -64,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     get.add_argument("-y", "--yes", action="store_true",
                      help="do not ask before downloading several items or deleting")
 
-    remove = parser.add_argument_group("delete (needs -i, -n, -e or --tracker)").add_mutually_exclusive_group()
+    remove = parser.add_argument_group("delete (needs -i, -n, -e, --tracker or --active)").add_mutually_exclusive_group()
     remove.add_argument("-d", "--delete", action="store_true",
                         help="remove the matched items from rtorrent, keeping their data")
     remove.add_argument("-dd", "--delete-data", action="store_true",
@@ -87,16 +89,21 @@ def run(argv: list[str] | None = None) -> int:
     sort_key, ascending = sort_order(parser, args.sort)
 
     # Listing everything is the default, so -a changes nothing.
-    filtered = args.name is not None or bool(args.id) or args.error or args.tracker is not None
+    narrowed = args.name is not None or bool(args.id) or args.error or args.tracker is not None
+    filtered = narrowed or args.active
+    if args.active and args.all:
+        parser.error("--active does not work with --all")
     changing = args.flush or bool(args.torrent)
     # -w is the one list option that can follow an upload.
-    if changing and (filtered or args.all or args.get or args.format != "table"):
+    if changing and (narrowed or args.all or args.get or args.format != "table"):
         parser.error("-t/--flush can only be combined with -w")
     if args.tracker is not None and not args.tracker.strip():
         parser.error("--tracker needs a name")
     if args.show_trackers and (changing or args.watching or args.get or args.sort
                                or args.delete or args.delete_data):
         parser.error("--show-trackers only combines with filters and --format")
+    if changing and args.active and not args.watching:
+        parser.error("-t/--flush can only be combined with -w")
     if (args.once or args.interval is not None) and not args.watching:
         parser.error("--once and --interval only work with -w")
     if args.interval is not None and args.interval < 1:
@@ -108,8 +115,9 @@ def run(argv: list[str] | None = None) -> int:
         flag = "--delete-data" if args.delete_data else "--delete"
         if args.all:
             parser.error(f"{flag} does not work with --all")
-        if not (args.id or args.error or args.tracker or (args.name or "").strip()):
-            parser.error(f"{flag} needs -i ID, -n STRING, --tracker NAME or -e")
+        if not (args.id or args.error or args.tracker or args.active
+                or (args.name or "").strip()):
+            parser.error(f"{flag} needs -i ID, -n STRING, --tracker NAME, -e or --active")
         # A blank -n would otherwise widen -e to whatever it matches.
         if args.name is not None and not args.name.strip():
             parser.error(f"{flag} does not accept an empty -n")
@@ -119,6 +127,10 @@ def run(argv: list[str] | None = None) -> int:
         parser.error("-o only works with --get")
     if args.yes and not (args.get or deleting):
         parser.error("-y only works with --get, -d or -dd")
+
+    # With nothing else asked for, -w watches what is still incomplete.
+    if args.watching and not (filtered or args.all):
+        args.active = True
 
     config = load_config()
 
@@ -144,17 +156,19 @@ def run(argv: list[str] | None = None) -> int:
         with remote.shared_connection(config.ssh_host) as options:
             records = remote.query(config.ssh_host, config.rtcontrol, options)
             everything = [make_item(r, config.web_url, config.userpath) for r in records]
-            return delete_items(config, to_items(records), everything,
+            matched = select(to_items(records), downloading=args.active)
+            return delete_items(config, matched, everything,
                                 args.delete_data, args.yes, options)
 
     # Watching needs a terminal; pipes and other formats get a single listing.
     if (args.watching and not args.once and not args.get
             and args.format == "table" and sys.stdout.isatty()):
-        watch_downloads(config, to_items, args.interval or 5, started)
+        watch_items(config, to_items, args.interval or 5,
+                    Tracker(added_since=started) if args.active else None)
         return status
 
     items = to_items(remote.query(config.ssh_host, config.rtcontrol))
-    items = select(items, downloading=args.watching)
+    items = select(items, downloading=args.active)
 
     if args.get:
         dest = Path(args.output or ".").expanduser().resolve()
@@ -166,8 +180,8 @@ def run(argv: list[str] | None = None) -> int:
     return status
 
 
-def watch_downloads(config: Config, to_items, interval: int, started: float | None) -> None:
-    tracker = Tracker(added_since=started)
+def watch_items(config: Config, to_items, interval: int, tracker: Tracker | None) -> None:
+    """Watch the filtered items. A tracker narrows them to the incomplete ones."""
     with remote.shared_connection(config.ssh_host) as options:
         first = True
 
@@ -178,9 +192,11 @@ def watch_downloads(config: Config, to_items, interval: int, started: float | No
             records = remote.query(config.ssh_host, config.rtcontrol, extra,
                                    timeout=None if first else 30)
             first = False
-            return tracker.pick(to_items(records))
+            items = to_items(records)
+            return items if tracker is None else tracker.pick(items)
 
-        watch(fetch, interval)
+        empty = "No matching items." if tracker is None else "No incomplete items."
+        watch(fetch, interval, empty=empty)
 
 
 def main(argv: list[str] | None = None) -> int:
