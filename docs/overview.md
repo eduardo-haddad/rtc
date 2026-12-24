@@ -264,7 +264,9 @@ As of 2026-12-24:
   including resume; and fetching one file from a multi-file item.
 - `-e`, `-d` and `-dd`: reported working by the owner. Automated tests use a
   fake server.
-- Local mode (`REMOTE_SSH=false`) has not been run on a real seedbox yet.
+- Local mode (`REMOTE_SSH=false`): listing, `-e` and `-w` tried on the real
+  seedbox. Adding, flushing and deleting in this mode are only tested with a fake
+  rtorrent.
 - Tested with mocks only: upload, flush, `--get` of a whole folder, and `--get`
   by ID.
 - Clicking a name opens the URL in a browser, which may play a video instead of
