@@ -50,9 +50,13 @@ def format_time(seconds: int | None) -> str:
     return datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def format_seeds(seeds: int | None) -> str:
+    return "-" if seeds is None else str(seeds)
+
+
 def to_json(items: list[Item]) -> str:
     keys = (
-        "name", "hash", "status", "message", "size", "done", "uploaded", "ratio",
+        "name", "hash", "status", "message", "size", "done", "uploaded", "ratio", "seeds",
         "created_on", "added", "save_path", "tracker", "url",
     )
     return json.dumps([{k: getattr(i, k) for k in keys} for i in items], indent=2)
@@ -68,7 +72,7 @@ def to_pretty(items: list[Item]) -> str:
             ("size", format_size(item.size)),
             ("done", format_done(item.done)),
             ("uploaded", format_size(item.uploaded)),
-            ("ratio", f"{item.ratio:.2f}"),
+            ("seeds", format_seeds(item.seeds)),
             ("created on", format_time(item.created_on)),
             ("added", format_time(item.added)),
             ("save path", item.save_path or "-"),
@@ -141,7 +145,7 @@ def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table
     """A table that fits the width: names are cut short and extra columns drop."""
     show_tracker = width >= 115
     show_uploaded = width >= 95
-    show_ratio = width >= 90
+    show_seeds = width >= 90
     # The column being sorted on stays visible; "Done" makes room for it.
     show_size = width >= 85 or sort_key == "size"
     show_done = width >= 85 or sort_key != "size"
@@ -156,8 +160,8 @@ def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table
         table.add_column("Done", justify="right", no_wrap=True)
     if show_uploaded:
         table.add_column("Uploaded", justify="right", no_wrap=True)
-    if show_ratio:
-        table.add_column("Ratio", justify="right", no_wrap=True)
+    if show_seeds:
+        table.add_column("Seeds", justify="right", no_wrap=True)
     table.add_column("Added", no_wrap=True)
     if show_tracker:
         table.add_column("Tracker", max_width=20, no_wrap=True, overflow="ellipsis")
@@ -170,13 +174,30 @@ def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table
             row.append(format_done(item.done))
         if show_uploaded:
             row.append(format_size(item.uploaded))
-        if show_ratio:
-            row.append(f"{item.ratio:.2f}")
+        if show_seeds:
+            row.append(format_seeds(item.seeds))
         row.append(format_time(item.added))
         if show_tracker:
             row.append(Text(clean(item.tracker)))
         table.add_row(*row)
     return table
+
+
+def render_trackers(items: list[Item], fmt: str) -> None:
+    """The unique tracker names of the items, in alphabetical order."""
+    names = sorted({i.tracker for i in items if i.tracker}, key=str.casefold)
+    if fmt == "json":
+        print(json.dumps(names, indent=2))
+    elif not names:
+        print("No trackers.", file=sys.stderr)
+    elif fmt == "pretty":
+        print("\n".join(clean(n) for n in names))
+    else:
+        table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
+        table.add_column("Tracker")
+        for name in names:
+            table.add_row(Text(clean(name)))
+        Console().print(table)
 
 
 def render(items: list[Item], fmt: str, sort_key: str = "added") -> None:

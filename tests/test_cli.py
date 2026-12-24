@@ -343,3 +343,20 @@ def test_watch_can_still_print_once(flags, fake_ssh, monkeypatch, capsys):
 def test_bad_watch_arguments(argv):
     with pytest.raises(SystemExit):
         main(argv)
+
+
+def test_seeds_come_from_the_second_command(fake_ssh, capsys):
+    records = [record(hash="A" * 40), record(hash="B" * 40)]
+    fake_ssh.stdout = (
+        json.dumps(records) + "\n\n" + remote.SEEDS_MARKER + "\n"
+        + f"['{'A' * 40}', '5#424#']\n"
+    )
+    assert main(["--format", "json"]) == 0
+    seeds = {i["hash"][0]: i["seeds"] for i in json.loads(capsys.readouterr().out)}
+    assert seeds == {"A": 424, "B": None}
+
+
+def test_a_failed_seed_count_still_lists(fake_ssh, capsys):
+    fake_ssh.stdout = json.dumps([record()]) + "\n\n" + remote.SEEDS_MARKER + "\n"
+    assert main(["--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["seeds"] is None

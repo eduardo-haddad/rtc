@@ -13,7 +13,7 @@ from .config import Config, load_config
 from .delete import delete_items
 from .download import download_items
 from .items import make_item, select, sort_items
-from .output import render
+from .output import render, render_trackers
 from .upload import add_torrents
 from .watch import Tracker, watch
 
@@ -31,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="items by ID (the start of the info hash)")
     show.add_argument("-e", "--error", action="store_true",
                       help="items with a message, such as a tracker failure")
+    show.add_argument("--tracker", metavar="NAME",
+                      help="items from this tracker (full name, ignores case)")
+    show.add_argument("--show-trackers", action="store_true",
+                      help="list the tracker names, each one once")
     show.add_argument("-w", "--watch", action="store_true", dest="watching",
                       help="watch items that are not complete, until Ctrl+C")
     show.add_argument("-a", "-all", "--all", action="store_true", help="all items (the default)")
@@ -60,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     get.add_argument("-y", "--yes", action="store_true",
                      help="do not ask before downloading several items or deleting")
 
-    remove = parser.add_argument_group("delete (needs -i, -n or -e)").add_mutually_exclusive_group()
+    remove = parser.add_argument_group("delete (needs -i, -n, -e or --tracker)").add_mutually_exclusive_group()
     remove.add_argument("-d", "--delete", action="store_true",
                         help="remove the matched items from rtorrent, keeping their data")
     remove.add_argument("-dd", "--delete-data", action="store_true",
@@ -83,11 +87,16 @@ def run(argv: list[str] | None = None) -> int:
     sort_key, ascending = sort_order(parser, args.sort)
 
     # Listing everything is the default, so -a changes nothing.
-    filtered = args.name is not None or bool(args.id) or args.error
+    filtered = args.name is not None or bool(args.id) or args.error or args.tracker is not None
     changing = args.flush or bool(args.torrent)
     # -w is the one list option that can follow an upload.
     if changing and (filtered or args.all or args.get or args.format != "table"):
         parser.error("-t/--flush can only be combined with -w")
+    if args.tracker is not None and not args.tracker.strip():
+        parser.error("--tracker needs a name")
+    if args.show_trackers and (changing or args.watching or args.get or args.sort
+                               or args.delete or args.delete_data):
+        parser.error("--show-trackers only combines with filters and --format")
     if (args.once or args.interval is not None) and not args.watching:
         parser.error("--once and --interval only work with -w")
     if args.interval is not None and args.interval < 1:
@@ -99,8 +108,8 @@ def run(argv: list[str] | None = None) -> int:
         flag = "--delete-data" if args.delete_data else "--delete"
         if args.all:
             parser.error(f"{flag} does not work with --all")
-        if not (args.id or args.error or (args.name or "").strip()):
-            parser.error(f"{flag} needs -i ID, -n STRING or -e")
+        if not (args.id or args.error or args.tracker or (args.name or "").strip()):
+            parser.error(f"{flag} needs -i ID, -n STRING, --tracker NAME or -e")
         # A blank -n would otherwise widen -e to whatever it matches.
         if args.name is not None and not args.name.strip():
             parser.error(f"{flag} does not accept an empty -n")
@@ -128,7 +137,8 @@ def run(argv: list[str] | None = None) -> int:
 
     def to_items(records: list[dict]) -> list:
         items = [make_item(r, config.hostname, config.userpath) for r in records]
-        return sort_items(select(items, args.name, False, args.id, args.error), sort_key, ascending)
+        return sort_items(select(items, args.name, False, args.id, args.error,
+                                 args.tracker), sort_key, ascending)
 
     if deleting:
         with remote.shared_connection(config.ssh_host) as options:
@@ -149,6 +159,9 @@ def run(argv: list[str] | None = None) -> int:
     if args.get:
         dest = Path(args.output or ".").expanduser().resolve()
         return download_items(config, items, dest, args.yes)
+    if args.show_trackers:
+        render_trackers(items, args.format)
+        return status
     render(items, args.format, sort_key)
     return status
 

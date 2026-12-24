@@ -31,6 +31,7 @@ class Item:
     url: str | None
     is_multi_file: bool
     down: int = 0  # download rate, bytes per second
+    seeds: int | None = None  # as reported by the tracker
 
     @property
     def id(self) -> str:
@@ -120,11 +121,13 @@ def make_item(record: dict, hostname: str, userpath: str) -> Item:
         url=build_url(hostname, userpath, path, multi),
         is_multi_file=multi,
         down=int(_number(record.get("down"))),
+        seeds=record.get("seeds"),
     )
 
 
 def select(items: list[Item], name: str | None = None, downloading: bool = False,
-           ids: list[str] | None = None, errors: bool = False) -> list[Item]:
+           ids: list[str] | None = None, errors: bool = False,
+           tracker: str | None = None) -> list[Item]:
     """Filter items. Each id is the start of a hash and must match exactly one."""
     if ids:
         wanted = set()
@@ -144,6 +147,9 @@ def select(items: list[Item], name: str | None = None, downloading: bool = False
         items = [i for i in items if needle in i.name.casefold()]
     if errors:
         items = [i for i in items if i.message]
+    if tracker is not None:
+        wanted_tracker = tracker.strip().casefold()
+        items = [i for i in items if i.tracker.casefold() == wanted_tracker]
     if downloading:
         items = [i for i in items if not i.is_complete]
     return items

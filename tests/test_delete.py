@@ -147,3 +147,39 @@ def test_error_filter_cannot_join_an_upload(server):
     with pytest.raises(SystemExit):
         main(["-e", "--flush"])
     assert server.calls == []
+
+
+def test_tracker_filter_is_the_whole_name(server, capsys):
+    server.records[1]["alias"] = "other.net"
+    assert main(["--tracker", "OTHER.net", "--format", "json"]) == 0
+    assert [i["name"] for i in json.loads(capsys.readouterr().out)] == ["Beta"]
+    assert main(["--tracker", "other", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_show_trackers_lists_each_once(server, capsys):
+    server.records += [record(hash="C" * 40, alias="Another.net"), record(hash="D" * 40, alias="")]
+    assert main(["--show-trackers", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == ["Another.net", "example.org"]
+    assert main(["--show-trackers"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("example.org") == 1 and "Tracker" in out and "Alpha" not in out
+    assert main(["--show-trackers", "-n", "alpha", "--format", "pretty"]) == 0
+    assert capsys.readouterr().out == "example.org\n"
+
+
+def test_delete_by_tracker(server):
+    server.records[1]["alias"] = "other.net"
+    assert main(["-d", "--tracker", "other.net", "-y"]) == 0
+    assert len(server.removals) == 1 and server.removals[0].endswith(TWO)
+
+
+@pytest.mark.parametrize("args", [
+    ["--tracker", ""], ["-dd", "--tracker", " "], ["--show-trackers", "-w"],
+    ["--show-trackers", "-dd", "-n", "a"], ["--show-trackers", "--flush"],
+    ["--show-trackers", "-s", "size"], ["--tracker", "x", "--flush"],
+])
+def test_refused_tracker_combinations(args, server):
+    with pytest.raises(SystemExit):
+        main(args)
+    assert server.calls == [] and server.removals == []

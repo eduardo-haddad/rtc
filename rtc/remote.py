@@ -6,6 +6,7 @@ Nothing the user types on the command line is ever put into a remote command.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import shlex
 import shutil
@@ -22,6 +23,15 @@ QUERY_FIELDS = (
     "ratio,d_creation_date,custom_addtime,directory,path,alias,down,is_multi_file"
 )
 NO_MATCH_EXIT = 44
+
+# rtcontrol has no seed count, so it comes from a second command on the same
+# connection. Only hashes and numbers are asked for, never tracker URLs.
+SEEDS_MARKER = "##rtc-seeds"
+SEEDS_CALL = (
+    "d.multicall2 '' main d.hash= "
+    """'cat="$t.multicall=d.hash=,t.scrape_complete=,cat={#}"'"""
+)
+SEEDS_ROW = re.compile(r"^\['([0-9A-Fa-f]{40})', '([0-9#]*)'\]$", re.MULTILINE)
 
 SSH_OPTIONS = ["-o", "ConnectTimeout=15"]
 
@@ -74,7 +84,22 @@ def _failure(what: str, result: subprocess.CompletedProcess) -> RtcError:
 
 
 def query_command(rtcontrol: str) -> str:
-    return f"{shlex.quote(rtcontrol)} -q // --json -o {QUERY_FIELDS}"
+    rtxmlrpc = posixpath.join(posixpath.dirname(rtcontrol), "rtxmlrpc")
+    # The exit code stays rtcontrol's: a failed seed count only leaves it blank.
+    return (
+        f"{shlex.quote(rtcontrol)} -q // --json -o {QUERY_FIELDS}; status=$?; "
+        f"echo; echo '{SEEDS_MARKER}'; {shlex.quote(rtxmlrpc)} {SEEDS_CALL}; exit $status"
+    )
+
+
+def parse_seeds(text: str) -> dict[str, int]:
+    """Seeds per hash, as last reported by the tracker (the best of several)."""
+    seeds = {}
+    for info_hash, counts in SEEDS_ROW.findall(text):
+        numbers = [int(n) for n in counts.split("#") if n]
+        if numbers:
+            seeds[info_hash] = max(numbers)
+    return seeds
 
 
 def query(host: str, rtcontrol: str, options: tuple = (),
@@ -84,8 +109,9 @@ def query(host: str, rtcontrol: str, options: tuple = (),
         return []
     if result.returncode != 0:
         raise _failure("Query", result)
+    listing, _, extra = result.stdout.partition(f"\n{SEEDS_MARKER}\n")
     try:
-        data = json.loads(result.stdout)
+        data = json.loads(listing)
     except ValueError:
         raise RtcError(
             "rtcontrol did not return JSON. "
@@ -93,6 +119,9 @@ def query(host: str, rtcontrol: str, options: tuple = (),
         ) from None
     if not isinstance(data, list):
         raise RtcError("rtcontrol returned JSON that is not a list")
+    seeds = parse_seeds(extra)
+    for record in data:
+        record["seeds"] = seeds.get(record.get("hash"))
     return data
 
 

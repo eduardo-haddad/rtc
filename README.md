@@ -44,6 +44,8 @@ rtc
 | `rtc -n ubuntu` | names containing "ubuntu" (literal, ignores case) |
 | `rtc -i 1a2b3c4d` | items by ID (first 4 or more characters of the hash) |
 | `rtc -e` | items with a message, such as "Unregistered torrent" |
+| `rtc --tracker example.org` | items from that tracker (full name, ignores case) |
+| `rtc --show-trackers` | tracker names, each one once |
 | `rtc -w` | watch incomplete items (stopped and paused too) until Ctrl+C |
 | `rtc -w --interval 2` | refresh every 2 seconds (default: 5) |
 | `rtc -w --once` | list incomplete items once |
@@ -66,6 +68,9 @@ SSH connection. If a refresh fails, the last results stay on screen. Items that
 finish while you watch stay listed. When piped, or with `--format json` or
 `pretty`, `-w` prints once.
 
+Seeds is the number the tracker last reported, not the peers you are connected
+to. `-` means unknown.
+
 The table drops columns on narrow terminals. In terminals that support
 hyperlinks, the name links to the item's URL. Use `pretty` to see URLs, save
 paths and creation dates.
@@ -74,8 +79,8 @@ paths and creation dates.
 files over SSH, resumes partial downloads (`*.part`), skips incomplete items,
 and asks before downloading more than one match (`--yes` skips the question).
 
-`-d` and `-dd` act on every item matched by `-i`, `-n` or `-e`, and refuse to
-run without one of them or with `--all`. They list the matches and ask first, even
+`-d` and `-dd` act on every item matched by `-i`, `-n`, `-e` or `--tracker`, and
+refuse to run without one of them or with `--all`. They list the matches and ask first, even
 for a single item; `--yes` skips the question. Deleted data cannot be recovered.
 `-dd` warns when a matched item may share files with one you are keeping.
 

@@ -1,3 +1,4 @@
+import io
 import json
 import time
 
@@ -53,7 +54,7 @@ def test_json_keeps_raw_values():
 def test_pretty_shows_every_field_in_full():
     long_name = "x" * 300
     text = to_pretty([item(name=long_name, message="Tracker: timeout")])
-    for label in ("id", "name", "status", "warning", "size", "done", "uploaded", "ratio",
+    for label in ("id", "name", "status", "warning", "size", "done", "uploaded", "seeds",
                   "created on", "added", "save path", "tracker", "url"):
         assert any(line.startswith(label) for line in text.splitlines()), label
     assert long_name in text
@@ -83,3 +84,11 @@ def test_warning_is_indented_under_its_item():
     row = next(n for n, line in enumerate(lines) if "Some.File.mkv" in line)
     assert "seeding" in lines[row]
     assert lines[row + 1].strip() == "└ Tracker: gone"
+
+
+def test_table_shows_seeds_instead_of_ratio():
+    item = make_item(record(seeds=424), HOSTNAME, USERPATH)
+    console = Console(width=130, record=True, file=io.StringIO())
+    console.print(build_table([item], 130))
+    text = console.export_text()
+    assert "Seeds" in text and "424" in text and "Ratio" not in text

@@ -7,15 +7,14 @@ For developers and coding agents. For install and everyday commands, see the
 
 `rtc` is a Python CLI that runs on a local machine and manages rtorrent on a
 remote seedbox. It lists torrents, adds them through a watch folder,
-flushes that folder, removes them, and downloads completed items over HTTPS. It replaces a
-`tadd` shell function that only did uploads and flushing.
+flushes that folder, removes them, and downloads completed items over HTTPS.
 
 Nothing is installed on the seedbox. `rtc` uses `ssh`, `scp` and the
 `rtcontrol` command that is already there.
 
 ## Rules for changes
 
-- **Removal is only `-d` and `-dd`.** They need `-i`, `-n` or `-e`, never `--all`, ask
+- **Removal is only `-d` and `-dd`.** They need `-i`, `-n`, `-e` or `--tracker`, never `--all`, ask
   before acting, and send one full info hash per command. There is no stop.
 - **Do not delete, upload or flush on the real server without the owner's permission.**
   Listing is read-only and safe.
@@ -119,8 +118,9 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   `downloading`, `seeding`.
 - `build_url(...)`: strips `USERPATH`, percent-encodes, adds a trailing `/` for
   multi-file items. Returns `None` if the path is empty or outside `USERPATH`.
-- `select(items, name, downloading, ids, errors)`: filters combine (all must
-  match). `errors` keeps items with a non-empty `message`.
+- `select(items, name, downloading, ids, errors, tracker)`: filters combine (all
+  must match). `errors` keeps items with a non-empty `message`; `tracker` is the
+  whole `alias`, ignoring case.
   Each ID is a hash prefix of 4 or more characters matching exactly one item.
 - `sort_items(items, key, ascending)`: by `added` or `size`, newest or largest
   first by default; items without a value go last in both directions.
@@ -129,6 +129,8 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
 
 ### output
 - `render(items, fmt)`: dispatches to `build_table`, `to_pretty` or `to_json`.
+- `render_trackers(items, fmt)`: unique tracker names for `--show-trackers`
+  (JSON is an array of strings).
 - `clean(text)`: replaces control characters. Use it for any torrent-supplied
   text shown in a terminal. Table cells use rich `Text`, so `[...]` in a name is
   not read as markup.
@@ -170,7 +172,18 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
 <home>/bin/rtcontrol -q // --json -o name,hash,is_open,is_active,is_complete,d_hashing,message,size,done,uploaded,ratio,d_creation_date,custom_addtime,directory,path,alias,down,is_multi_file
 ```
 
+The same SSH command then asks `rtxmlrpc` (next to `rtcontrol`) for seed counts,
+after a `##rtc-seeds` marker line:
+
+```
+d.multicall2 '' main d.hash= 'cat="$t.multicall=d.hash=,t.scrape_complete=,cat={#}"'
+```
+
 Things that are easy to get wrong:
+
+- `Item.seeds` is the tracker's last scrape count. Connected seeds
+  (`d.peers_complete`) read 0 for every complete item, so they are not used.
+- `rtcontrol` has no seed field. If the second call fails, seeds are blank.
 
 - `//` matches everything.
 - stdout is a JSON array; warnings go to stderr.
@@ -188,7 +201,7 @@ Things that are easy to get wrong:
 ## Output contract
 
 JSON keys: `name`, `hash`, `status`, `message`, `size`, `done`, `uploaded`,
-`ratio`, `created_on`, `added`, `save_path`, `tracker`, `url`. Sizes are bytes,
+`ratio`, `seeds`, `created_on`, `added`, `save_path`, `tracker`, `url`. Sizes are bytes,
 timestamps are Unix seconds or `null`. stdout holds only JSON, so it pipes into
 `jq`. Scripts may depend on these names.
 
