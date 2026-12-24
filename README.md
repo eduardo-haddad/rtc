@@ -43,6 +43,7 @@ rtc
 | `rtc` | all items (`-a` or `-all` also work) |
 | `rtc -n ubuntu` | names containing "ubuntu" (literal, ignores case) |
 | `rtc -i 1a2b3c4d` | items by ID (first 4 or more characters of the hash) |
+| `rtc -e` | items with a message, such as "Unregistered torrent" |
 | `rtc -w` | watch incomplete items (stopped and paused too) until Ctrl+C |
 | `rtc -w --interval 2` | refresh every 2 seconds (default: 5) |
 | `rtc -w --once` | list incomplete items once |
@@ -57,6 +58,8 @@ rtc
 | `rtc --flush -t file.torrent` | flush, then add |
 | `rtc -i 1a2b3c4d --get -o ~/Downloads` | download that item |
 | `rtc -n ubuntu --get` | download matching items into this folder |
+| `rtc -i 1a2b3c4d -d` | remove from rtorrent, keep the data (`--delete`) |
+| `rtc -i 1a2b3c4d -dd` | remove and **delete the data files** (`--delete-data`) |
 
 `-w` redraws one table in place, showing speed and time remaining, over a single
 SSH connection. If a refresh fails, the last results stay on screen. Items that
@@ -70,6 +73,14 @@ paths and creation dates.
 `--get` downloads over HTTPS using `HTTP_USER` and `HTTP_PSWD`. It lists the
 files over SSH, resumes partial downloads (`*.part`), skips incomplete items,
 and asks before downloading more than one match (`--yes` skips the question).
+
+`-d` and `-dd` act on every item matched by `-i`, `-n` or `-e`, and refuse to
+run without one of them or with `--all`. They list the matches and ask first, even
+for a single item; `--yes` skips the question. Deleted data cannot be recovered.
+`-dd` warns when a matched item may share files with one you are keeping.
+
+A message is not always permanent: during a tracker outage, `-e` also matches
+healthy torrents. Read the messages before deleting.
 
 ## Tests
 

@@ -124,7 +124,7 @@ def make_item(record: dict, hostname: str, userpath: str) -> Item:
 
 
 def select(items: list[Item], name: str | None = None, downloading: bool = False,
-           ids: list[str] | None = None) -> list[Item]:
+           ids: list[str] | None = None, errors: bool = False) -> list[Item]:
     """Filter items. Each id is the start of a hash and must match exactly one."""
     if ids:
         wanted = set()
@@ -142,6 +142,8 @@ def select(items: list[Item], name: str | None = None, downloading: bool = False
     if name is not None:
         needle = name.casefold()
         items = [i for i in items if needle in i.name.casefold()]
+    if errors:
+        items = [i for i in items if i.message]
     if downloading:
         items = [i for i in items if not i.is_complete]
     return items

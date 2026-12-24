@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import RtcError, remote
 from .config import Config, load_config
+from .delete import delete_items
 from .download import download_items
 from .items import make_item, select, sort_items
 from .output import render
@@ -28,6 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="items whose name contains STRING (ignores case)")
     show.add_argument("-i", "--id", nargs="+", action="extend", metavar="ID",
                       help="items by ID (the start of the info hash)")
+    show.add_argument("-e", "--error", action="store_true",
+                      help="items with a message, such as a tracker failure")
     show.add_argument("-w", "--watch", action="store_true", dest="watching",
                       help="watch items that are not complete, until Ctrl+C")
     show.add_argument("-a", "-all", "--all", action="store_true", help="all items (the default)")
@@ -55,7 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     get.add_argument("-o", "--output", metavar="DIR",
                      help="where to save them (default: current directory)")
     get.add_argument("-y", "--yes", action="store_true",
-                     help="do not ask before downloading several items")
+                     help="do not ask before downloading several items or deleting")
+
+    remove = parser.add_argument_group("delete (needs -i, -n or -e)").add_mutually_exclusive_group()
+    remove.add_argument("-d", "--delete", action="store_true",
+                        help="remove the matched items from rtorrent, keeping their data")
+    remove.add_argument("-dd", "--delete-data", action="store_true",
+                        help="remove the matched items AND delete their data files")
     return parser
 
 
@@ -74,7 +83,7 @@ def run(argv: list[str] | None = None) -> int:
     sort_key, ascending = sort_order(parser, args.sort)
 
     # Listing everything is the default, so -a changes nothing.
-    filtered = args.name is not None or bool(args.id)
+    filtered = args.name is not None or bool(args.id) or args.error
     changing = args.flush or bool(args.torrent)
     # -w is the one list option that can follow an upload.
     if changing and (filtered or args.all or args.get or args.format != "table"):
@@ -85,8 +94,22 @@ def run(argv: list[str] | None = None) -> int:
         parser.error("--interval must be at least 1")
     if args.get and not (args.name or args.id):
         parser.error("--get needs -i ID or -n STRING")
-    if not args.get and (args.output or args.yes):
-        parser.error("-o and -y only work with --get")
+    deleting = args.delete or args.delete_data
+    if deleting:
+        flag = "--delete-data" if args.delete_data else "--delete"
+        if args.all:
+            parser.error(f"{flag} does not work with --all")
+        if not (args.id or args.error or (args.name or "").strip()):
+            parser.error(f"{flag} needs -i ID, -n STRING or -e")
+        # A blank -n would otherwise widen -e to whatever it matches.
+        if args.name is not None and not args.name.strip():
+            parser.error(f"{flag} does not accept an empty -n")
+        if args.watching or args.get or args.format != "table":
+            parser.error(f"{flag} cannot be combined with -w, --get or --format")
+    if args.output and not args.get:
+        parser.error("-o only works with --get")
+    if args.yes and not (args.get or deleting):
+        parser.error("-y only works with --get, -d or -dd")
 
     config = load_config()
 
@@ -105,7 +128,14 @@ def run(argv: list[str] | None = None) -> int:
 
     def to_items(records: list[dict]) -> list:
         items = [make_item(r, config.hostname, config.userpath) for r in records]
-        return sort_items(select(items, args.name, False, args.id), sort_key, ascending)
+        return sort_items(select(items, args.name, False, args.id, args.error), sort_key, ascending)
+
+    if deleting:
+        with remote.shared_connection(config.ssh_host) as options:
+            records = remote.query(config.ssh_host, config.rtcontrol, options)
+            everything = [make_item(r, config.hostname, config.userpath) for r in records]
+            return delete_items(config, to_items(records), everything,
+                                args.delete_data, args.yes, options)
 
     # Watching needs a terminal; pipes and other formats get a single listing.
     if (args.watching and not args.once and not args.get

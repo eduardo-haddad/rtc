@@ -6,6 +6,7 @@ Nothing the user types on the command line is ever put into a remote command.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -93,6 +94,23 @@ def query(host: str, rtcontrol: str, options: tuple = (),
     if not isinstance(data, list):
         raise RtcError("rtcontrol returned JSON that is not a list")
     return data
+
+
+def remove_command(rtcontrol: str, info_hash: str, data: bool) -> str:
+    """The rtcontrol call that removes exactly one item, by its full hash."""
+    # Anything else could be a pattern that matches other items.
+    if not re.fullmatch(r"[0-9A-Fa-f]{40}", info_hash):
+        raise RtcError("the server returned an unexpected info hash")
+    action = "--cull" if data else "--delete"
+    return f"{shlex.quote(rtcontrol)} {action} --yes hash={info_hash}"
+
+
+def remove(host: str, rtcontrol: str, info_hash: str, data: bool,
+           options: tuple = ()) -> None:
+    """Remove an item from rtorrent; with data, delete its files too."""
+    result = ssh(host, remove_command(rtcontrol, info_hash, data), options)
+    if result.returncode != 0:
+        raise _failure("Delete", result)
 
 
 def list_files(host: str, path: str) -> list[tuple[str, int]]:

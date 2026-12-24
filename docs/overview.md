@@ -7,7 +7,7 @@ For developers and coding agents. For install and everyday commands, see the
 
 `rtc` is a Python CLI that runs on a local machine and manages rtorrent on a
 remote seedbox. It lists torrents, adds them through a watch folder,
-flushes that folder, and downloads completed items over HTTPS. It replaces a
+flushes that folder, removes them, and downloads completed items over HTTPS. It replaces a
 `tadd` shell function that only did uploads and flushing.
 
 Nothing is installed on the seedbox. `rtc` uses `ssh`, `scp` and the
@@ -15,9 +15,9 @@ Nothing is installed on the seedbox. `rtc` uses `ssh`, `scp` and the
 
 ## Rules for changes
 
-- **No delete or stop operations on torrents.** This is a requirement, not a
-  missing feature.
-- **Do not upload or flush on the real server without the owner's permission.**
+- **Removal is only `-d` and `-dd`.** They need `-i`, `-n` or `-e`, never `--all`, ask
+  before acting, and send one full info hash per command. There is no stop.
+- **Do not delete, upload or flush on the real server without the owner's permission.**
   Listing is read-only and safe.
 - **Never put user input into a remote shell command.** Filtering happens in
   Python.
@@ -57,6 +57,8 @@ argv -> cli.run -> config.load_config (.env)
           |                              output.render <---+---> download.download_items
           |                              (table/pretty/json)     (ssh find + HTTPS)
           |
+          |-- remove: delete.delete_items -> remote.remove (rtcontrol), then query again
+          |
           '-- change: remote.flush, then upload.add_torrents -> remote.upload (scp + mv)
 ```
 
@@ -69,6 +71,7 @@ argv -> cli.run -> config.load_config (.env)
 | `output.py` | table, pretty and JSON rendering | no |
 | `upload.py` | fetch and validate `.torrent` files | yes (URLs) |
 | `download.py` | HTTPS downloads with resume | yes |
+| `delete.py` | list, confirm and remove items | no (calls `remote`) |
 | `watch.py` | live view for `-w` | no (calls the fetch function it is given) |
 
 `RtcError` (in `__init__.py`) carries messages that are safe to show the user.
@@ -97,7 +100,18 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   using `find`. The path comes from rtorrent and is shell-quoted.
 - `upload(host, watch_dir, local, name)`: `scp` to `name.part`, then `mv` to `name`, so
   rtorrent never reads a partial file. On failure it removes that `.part` only.
+- `remove(host, rtcontrol, info_hash, data)`: `rtcontrol --delete` or `--cull`,
+  with `--yes hash=...`. Refuses anything but a 40-character hex hash.
 - `flush(host, watch_dir)`: deletes `*.torrent` files directly inside the watch folder.
+
+### delete
+- `delete_items(config, items, everything, data, assume_yes)`: shows the items,
+  asks, removes them one by one, then queries again and reports any still listed.
+- `--cull` deletes only the torrent's own files, then empty folders. It returns
+  successfully without removing anything if the item's directory is missing,
+  which is why the result is checked by querying.
+- `overlaps(one, other)`: the shared-data warning. It compares paths, so it
+  cannot see files linked between separate folders.
 
 ### items
 - `make_item(record, hostname, userpath)`: raw record to `Item`.
@@ -105,7 +119,8 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   `downloading`, `seeding`.
 - `build_url(...)`: strips `USERPATH`, percent-encodes, adds a trailing `/` for
   multi-file items. Returns `None` if the path is empty or outside `USERPATH`.
-- `select(items, name, downloading, ids)`: filters combine (all must match).
+- `select(items, name, downloading, ids, errors)`: filters combine (all must
+  match). `errors` keeps items with a non-empty `message`.
   Each ID is a hash prefix of 4 or more characters matching exactly one item.
 - `sort_items(items, key, ascending)`: by `added` or `size`, newest or largest
   first by default; items without a value go last in both directions.
@@ -185,7 +200,7 @@ time as `YYYY-MM-DD HH:MM:SS`.
 | Code | Meaning |
 |---|---|
 | 0 | success, including an empty list |
-| 1 | error, any failed upload or download, or a download not confirmed |
+| 1 | error, any failed upload or download, or a download or deletion not confirmed |
 | 2 | bad arguments |
 | 130 | interrupted |
 
@@ -208,6 +223,8 @@ As of 2026-12-24:
 
 - Tried on the real server: listing; `--get` by name for a single file,
   including resume; and fetching one file from a multi-file item.
+- `-e`, `-d` and `-dd`: reported working by the owner. Automated tests use a
+  fake server.
 - Tested with mocks only: upload, flush, `--get` of a whole folder, and `--get`
   by ID.
 - Clicking a name opens the URL in a browser, which may play a video instead of
