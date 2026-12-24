@@ -1,14 +1,14 @@
 # Instructions for agents
 
-`rtc` is a CLI that manages rtorrent on a remote seedbox over SSH. It works on a
-real server, so mistakes can delete real data.
+`rtc` is a CLI that manages rtorrent on a seedbox, over SSH or on the seedbox
+itself. It works on a real server, so mistakes can delete real data.
 
 ## Get context first
 
 1. Read [docs/overview.md](docs/overview.md): architecture, main functions,
    `rtcontrol` pitfalls and the rules for changes.
-2. Check `.env` for the server this checkout talks to (`HOSTNAME`, `USERNAME`,
-   `USERPATH` and any overrides). Read it with the web password masked:
+2. Check `.env` for the server this checkout talks to (`REMOTE_SSH`,
+   `HOSTNAME`, `USERNAME`, `USERPATH` and any overrides). Read it with the web password masked:
 
    ```bash
    sed -E 's/^([[:space:]]*(export[[:space:]]+)?HTTP_[A-Z_]+)[[:space:]]*=.*/\1=<hidden>/' .env
@@ -32,6 +32,8 @@ This repository is public.
 
 ## On the real server
 
+- With `REMOTE_SSH=false`, this machine is the real server: commands and file
+  changes act on its data directly.
 - Listing is read-only and safe.
 - Ask the user before anything that changes the server: `-t`, `--flush`, `-d`,
   `-dd`, or any direct command that writes or deletes.

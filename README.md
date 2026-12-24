@@ -1,6 +1,7 @@
 # rtc
 
-Manage rtorrent on a remote seedbox over SSH.
+Manage rtorrent on a seedbox: from your own computer over SSH, or on the seedbox
+itself.
 
 For architecture and notes for developers, see [docs/overview.md](docs/overview.md).
 
@@ -22,7 +23,8 @@ commands that come with pyrosimple:
 
 `rtc` looks for both in `USERPATH/USERNAME/bin`.
 
-pyrosimple is not in `pyproject.toml` because your own machine never uses it.
+pyrosimple is not in `pyproject.toml` because `rtc` only runs its commands and
+never imports it.
 To check the seedbox, with your own login in place of `user@host`:
 
 ```bash
@@ -34,7 +36,10 @@ expected in the same folder.
 
 ## Install
 
-On your own machine, you need Python 3.9 or newer, `ssh` and `scp`. From this folder:
+These steps are for your own computer. To run `rtc` on the seedbox instead, see
+[Run it on the seedbox](#run-it-on-the-seedbox).
+
+You need Python 3.9 or newer, `ssh` and `scp`. From this folder:
 
 ```bash
 python3 -m venv .venv
@@ -81,8 +86,45 @@ ssh-copy-id user@host
 
 If you give the key a passphrase, `ssh-agent` can remember it for you.
 
+### Where `.env` is read from
+
 `rtc` looks for `.env` in this project folder, then in `~/.config/rtc/.env`,
 wherever you run it from. `RTC_ENV=/path/to/file` overrides both.
+
+## Run it on the seedbox
+
+`REMOTE_SSH` in `.env` decides where `rtc` runs:
+
+| `REMOTE_SSH` | `rtc` runs on | Reaches rtorrent |
+|---|---|---|
+| `true` (default) | your computer | over SSH |
+| `false` | the seedbox | directly |
+
+To install it there, log in to the seedbox and run:
+
+```bash
+git clone https://github.com/eduardo-haddad/rtc.git ~/rtc
+```
+
+```bash
+cd ~/rtc && python3 -m venv .venv && .venv/bin/pip install -e .
+```
+
+```bash
+cp -n .env.example .env && chmod 600 .env
+```
+
+Edit `.env`: set `REMOTE_SSH=false` and fill in `HOSTNAME`, `USERNAME` and
+`USERPATH`, which are still used for server paths and web links. Leave
+`HTTP_PSWD` empty. Then put `rtc` next to `rtcontrol`:
+
+```bash
+ln -s ~/rtc/.venv/bin/rtc ~/bin/rtc
+```
+
+Everything works the same, except that `--get` is refused: the files are already
+on that machine, and `--format pretty` shows where. `-t` reads `.torrent` files
+from the seedbox's disk.
 
 ## Use
 
@@ -119,7 +161,7 @@ rtc
 
 `-w` watches whatever the filters match. With no filter it watches `--active`,
 and items that finish while you watch stay listed. It redraws one table in
-place, showing speed and time remaining, over a single SSH connection. If a
+place, showing speed and time remaining, over a single connection. If a
 refresh fails, the last results stay on screen. A list longer than the terminal
 is cut off at the bottom. When piped, or with `--format json` or `pretty`, `-w`
 prints once.
@@ -131,7 +173,7 @@ The table drops columns on narrow terminals. In terminals that support
 hyperlinks, the name links to the item's URL. Use `pretty` to see URLs, save
 paths and creation dates.
 
-`--get` downloads over HTTPS using `USERNAME` and `HTTP_PSWD`. It lists the
+`--get` (only with `REMOTE_SSH=true`) downloads over HTTPS using `USERNAME` and `HTTP_PSWD`. It lists the
 files over SSH, resumes partial downloads (`*.part`), skips incomplete items,
 and asks before downloading more than one match (`--yes` skips the question).
 
@@ -153,4 +195,5 @@ healthy torrents. Read the messages before deleting.
 .venv/bin/pytest
 ```
 
-Tests use mocked SSH and HTTP, so they never contact the seedbox.
+Tests use mocked SSH and HTTP and a pretend rtorrent in a temporary folder, so
+they never contact the seedbox.

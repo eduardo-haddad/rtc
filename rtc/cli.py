@@ -14,6 +14,7 @@ from .delete import delete_items
 from .download import download_items
 from .items import make_item, select, sort_items
 from .output import render, render_trackers
+from .runner import make_runner
 from .upload import add_torrents
 from .watch import Tracker, watch
 
@@ -133,16 +134,20 @@ def run(argv: list[str] | None = None) -> int:
         args.active = True
 
     config = load_config()
+    if args.get and not config.remote_ssh:
+        raise RtcError("--get only works with REMOTE_SSH=true. The files are already on this "
+                       "computer; --format pretty shows where.")
+    runner = make_runner(config)
 
     status = 0
     started = None
     if changing:
         if args.flush:
-            remote.flush(config.ssh_host, config.watch_dir)
+            remote.flush(runner, config.watch_dir)
             print("Flushed *.torrent files from the watch folder")
         if args.torrent:
             started = time.time()
-            if add_torrents(config.ssh_host, config.watch_dir, args.torrent):
+            if add_torrents(runner, config.watch_dir, args.torrent):
                 status = 1
         if not args.watching:
             return status
@@ -153,26 +158,26 @@ def run(argv: list[str] | None = None) -> int:
                                  args.tracker), sort_key, ascending)
 
     if deleting:
-        with remote.shared_connection(config.ssh_host) as options:
-            records = remote.query(config.ssh_host, config.rtcontrol, options)
+        with runner.session() as session:
+            records = remote.query(session, config.rtcontrol)
             everything = [make_item(r, config.web_url, config.userpath) for r in records]
             matched = select(to_items(records), downloading=args.active)
-            return delete_items(config, matched, everything,
-                                args.delete_data, args.yes, options)
+            return delete_items(config, session, matched, everything,
+                                args.delete_data, args.yes)
 
     # Watching needs a terminal; pipes and other formats get a single listing.
     if (args.watching and not args.once and not args.get
             and args.format == "table" and sys.stdout.isatty()):
-        watch_items(config, to_items, args.interval or 5,
+        watch_items(config, runner, to_items, args.interval or 5,
                     Tracker(added_since=started) if args.active else None)
         return status
 
-    items = to_items(remote.query(config.ssh_host, config.rtcontrol))
+    items = to_items(remote.query(runner, config.rtcontrol))
     items = select(items, downloading=args.active)
 
     if args.get:
         dest = Path(args.output or ".").expanduser().resolve()
-        return download_items(config, items, dest, args.yes)
+        return download_items(config, runner, items, dest, args.yes)
     if args.show_trackers:
         render_trackers(items, args.format)
         return status
@@ -180,17 +185,17 @@ def run(argv: list[str] | None = None) -> int:
     return status
 
 
-def watch_items(config: Config, to_items, interval: int, tracker: Tracker | None) -> None:
+def watch_items(config: Config, runner: remote.Runner, to_items, interval: int,
+                tracker: Tracker | None) -> None:
     """Watch the filtered items. A tracker narrows them to the incomplete ones."""
-    with remote.shared_connection(config.ssh_host) as options:
+    with runner.session() as session:
         first = True
 
         def fetch() -> list:
             nonlocal first
             # Only the first query may stop to ask for a password.
-            extra = options if first else (*options, "-o", "BatchMode=yes")
-            records = remote.query(config.ssh_host, config.rtcontrol, extra,
-                                   timeout=None if first else 30)
+            records = remote.query(session, config.rtcontrol,
+                                   timeout=None if first else 30, prompt=first)
             first = False
             items = to_items(records)
             return items if tracker is None else tracker.pick(items)

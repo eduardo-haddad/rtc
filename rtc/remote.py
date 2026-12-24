@@ -1,6 +1,8 @@
-"""Everything that runs over SSH.
+"""Everything that runs on the seedbox.
 
-Nothing the user types on the command line is ever put into a remote command.
+Each function takes a runner (see runner.py), which decides whether the command
+goes over SSH or runs on this machine. Nothing the user types on the command line
+is ever put into one of these commands.
 """
 
 from __future__ import annotations
@@ -9,13 +11,12 @@ import json
 import posixpath
 import re
 import shlex
-import shutil
 import subprocess
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
+from typing import Union
 
 from . import RtcError
+from .runner import LocalRunner, SSHRunner
 
 # "tracker" is left out on purpose: tracker URLs can contain a private passkey.
 QUERY_FIELDS = (
@@ -24,58 +25,16 @@ QUERY_FIELDS = (
 )
 NO_MATCH_EXIT = 44
 
-# rtcontrol has no seed count, so it comes from a second command on the same
-# connection. Only hashes and numbers are asked for, never tracker URLs.
+Runner = Union[SSHRunner, LocalRunner]
+
+# rtcontrol has no seed count, so it comes from a second command in the same
+# call. Only hashes and numbers are asked for, never tracker URLs.
 SEEDS_MARKER = "##rtc-seeds"
 SEEDS_CALL = (
     "d.multicall2 '' main d.hash= "
     """'cat="$t.multicall=d.hash=,t.scrape_complete=,cat={#}"'"""
 )
 SEEDS_ROW = re.compile(r"^\['([0-9A-Fa-f]{40})', '([0-9#]*)'\]$", re.MULTILINE)
-
-SSH_OPTIONS = ["-o", "ConnectTimeout=15"]
-
-
-def _run(argv: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(
-            argv,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-    except FileNotFoundError:
-        raise RtcError(f"'{argv[0]}' was not found on this computer") from None
-    except subprocess.TimeoutExpired:
-        raise RtcError(f"{argv[0]} timed out after {timeout:.0f}s") from None
-
-
-def ssh(host: str, command: str, options: tuple = (),
-        timeout: float | None = None) -> subprocess.CompletedProcess:
-    return _run(["ssh", *SSH_OPTIONS, *options, host, command], timeout)
-
-
-@contextmanager
-def shared_connection(host: str):
-    """Yield ssh options that make repeated commands reuse one connection."""
-    # A unix socket path must be short, so not the long default temp directory.
-    folder = tempfile.mkdtemp(prefix="rtc-", dir="/tmp")
-    options = (
-        "-o", "ControlMaster=auto",
-        "-o", f"ControlPath={folder}/%C",
-        "-o", "ControlPersist=60",
-        "-o", "ServerAliveInterval=5",
-        "-o", "ServerAliveCountMax=3",
-    )
-    try:
-        yield options
-    finally:
-        try:
-            _run(["ssh", *options, "-O", "exit", host], timeout=5)
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _failure(what: str, result: subprocess.CompletedProcess) -> RtcError:
@@ -102,9 +61,9 @@ def parse_seeds(text: str) -> dict[str, int]:
     return seeds
 
 
-def query(host: str, rtcontrol: str, options: tuple = (),
-          timeout: float | None = None) -> list[dict]:
-    result = ssh(host, query_command(rtcontrol), options, timeout)
+def query(runner: Runner, rtcontrol: str, timeout: float | None = None,
+          prompt: bool = True) -> list[dict]:
+    result = runner.run(query_command(rtcontrol), timeout, prompt)
     if result.returncode == NO_MATCH_EXIT:
         return []
     if result.returncode != 0:
@@ -115,7 +74,7 @@ def query(host: str, rtcontrol: str, options: tuple = (),
     except ValueError:
         raise RtcError(
             "rtcontrol did not return JSON. "
-            f"{result.stderr.strip() or 'Does your remote shell print a banner?'}"
+            f"{result.stderr.strip() or 'Does your shell on the seedbox print a banner?'}"
         ) from None
     if not isinstance(data, list):
         raise RtcError("rtcontrol returned JSON that is not a list")
@@ -134,21 +93,20 @@ def remove_command(rtcontrol: str, info_hash: str, data: bool) -> str:
     return f"{shlex.quote(rtcontrol)} {action} --yes hash={info_hash}"
 
 
-def remove(host: str, rtcontrol: str, info_hash: str, data: bool,
-           options: tuple = ()) -> None:
+def remove(runner: Runner, rtcontrol: str, info_hash: str, data: bool) -> None:
     """Remove an item from rtorrent; with data, delete its files too."""
-    result = ssh(host, remove_command(rtcontrol, info_hash, data), options)
+    result = runner.run(remove_command(rtcontrol, info_hash, data))
     if result.returncode != 0:
         raise _failure("Delete", result)
 
 
-def list_files(host: str, path: str) -> list[tuple[str, int]]:
+def list_files(runner: Runner, path: str) -> list[tuple[str, int]]:
     """Return (relative name, size) for a file or for every file in a directory.
 
     A single file has the relative name "". The path comes from rtorrent and is
     shell-quoted.
     """
-    result = ssh(host, f"find {shlex.quote(path)} -type f -printf '%s %P\\0'")
+    result = runner.run(f"find {shlex.quote(path)} -type f -printf '%s %P\\0'")
     if result.returncode != 0:
         raise _failure("Listing files", result)
     files = []
@@ -159,14 +117,14 @@ def list_files(host: str, path: str) -> list[tuple[str, int]]:
     return files
 
 
-def flush(host: str, watch_dir: str) -> None:
+def flush(runner: Runner, watch_dir: str) -> None:
     command = f"find {shlex.quote(watch_dir)} -maxdepth 1 -type f -name '*.torrent' -delete"
-    result = ssh(host, command)
+    result = runner.run(command)
     if result.returncode != 0:
         raise _failure("Flush", result)
 
 
-def upload(host: str, watch_dir: str, local: Path, name: str) -> None:
+def upload(runner: Runner, watch_dir: str, local: Path, name: str) -> None:
     """Copy to a temporary non-.torrent name, then rename into place.
 
     rtorrent only picks up *.torrent, so it never reads a partial file.
@@ -174,13 +132,13 @@ def upload(host: str, watch_dir: str, local: Path, name: str) -> None:
     partial = f"{watch_dir}/{name}.part"
     final = f"{watch_dir}/{name}"
     try:
-        result = _run(["scp", "-q", *SSH_OPTIONS, str(local), f"{host}:{partial}"])
+        result = runner.put(local, partial)
         if result.returncode != 0:
             raise _failure("Upload", result)
-        result = ssh(host, f"mv -- {shlex.quote(partial)} {shlex.quote(final)}")
+        result = runner.run(f"mv -- {shlex.quote(partial)} {shlex.quote(final)}")
         if result.returncode != 0:
             raise _failure("Rename", result)
     except BaseException:
         # Remove only the partial file that this upload created.
-        ssh(host, f"rm -f -- {shlex.quote(partial)}")
+        runner.run(f"rm -f -- {shlex.quote(partial)}")
         raise

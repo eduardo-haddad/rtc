@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from conftest import DOWNLOADS, record
-from rtc import remote
+from rtc import runner
 from rtc.cli import main
 
 ONE, TWO = "A" * 40, "B" * 40
@@ -31,7 +31,7 @@ def server(fake_ssh, monkeypatch):
             return subprocess.CompletedProcess(argv, 0, "", "")
         return fake_ssh(argv, **kwargs)
 
-    monkeypatch.setattr(remote.subprocess, "run", run)
+    monkeypatch.setattr(runner.subprocess, "run", run)
     return fake_ssh
 
 

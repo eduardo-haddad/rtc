@@ -68,7 +68,7 @@ def read_source(source: str) -> bytes:
     return data
 
 
-def add_torrents(host: str, watch_dir: str, sources: list[str]) -> int:
+def add_torrents(runner: remote.Runner, watch_dir: str, sources: list[str]) -> int:
     """Upload each source; return the number that failed."""
     failed = 0
     with tempfile.TemporaryDirectory(prefix="rtc-") as tmp:
@@ -80,7 +80,7 @@ def add_torrents(host: str, watch_dir: str, sources: list[str]) -> int:
                 name = safe_name("url" if is_url(source) else Path(source).stem)
                 local = Path(tmp) / name
                 local.write_bytes(data)
-                remote.upload(host, watch_dir, local, name)
+                remote.upload(runner, watch_dir, local, name)
             except RtcError as exc:
                 failed += 1
                 print(f"rtc: {label}: {exc}", file=sys.stderr)

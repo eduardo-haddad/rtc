@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from rtc import remote
+from rtc import runner
 
 # A made-up server. Nothing here comes from a real setup.
 HOSTNAME = "box.example"
@@ -62,7 +62,7 @@ class FakeSSH:
 @pytest.fixture(autouse=True)
 def fake_ssh(monkeypatch):
     fake = FakeSSH()
-    monkeypatch.setattr(remote.subprocess, "run", fake)
+    monkeypatch.setattr(runner.subprocess, "run", fake)
     return fake
 
 

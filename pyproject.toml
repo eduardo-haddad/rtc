@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rtc"
 version = "0.1.0"
-description = "Manage rtorrent on a remote seedbox over SSH"
+description = "Manage rtorrent on a seedbox, over SSH or on the seedbox itself"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["python-dotenv>=1.0", "rich>=13"]

@@ -46,8 +46,8 @@ def confirm(data: bool) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
-def delete_items(config: Config, items: list[Item], everything: list[Item], data: bool,
-                 assume_yes: bool, options: tuple = ()) -> int:
+def delete_items(config: Config, runner: remote.Runner, items: list[Item],
+                 everything: list[Item], data: bool, assume_yes: bool) -> int:
     """Remove the items after asking; return the exit code."""
     if not items:
         print("No matching items.", file=sys.stderr)
@@ -61,12 +61,12 @@ def delete_items(config: Config, items: list[Item], everything: list[Item], data
     errors = {}
     for item in items:
         try:
-            remote.remove(config.ssh_host, config.rtcontrol, item.hash, data, options)
+            remote.remove(runner, config.rtcontrol, item.hash, data)
         except RtcError as exc:
             errors[item.hash] = str(exc)
 
     # rtcontrol can exit 0 without removing anything, so look again.
-    left = {r.get("hash") for r in remote.query(config.ssh_host, config.rtcontrol, options)}
+    left = {r.get("hash") for r in remote.query(runner, config.rtcontrol)}
     failed = 0
     for item in items:
         if item.hash in left:

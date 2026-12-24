@@ -24,6 +24,8 @@ class Config:
     http_pswd: str = field(default="", repr=False)
     rtcontrol: str = ""
     watch_dir: str = ""
+    # False when rtc runs on the seedbox itself.
+    remote_ssh: bool = True
 
     @property
     def ssh_host(self) -> str:
@@ -43,6 +45,15 @@ def env_candidates() -> list[Path]:
         Path(__file__).resolve().parent.parent / ".env",
         Path.home() / ".config" / "rtc" / ".env",
     ]
+
+
+def parse_bool(value: str | None, default: bool) -> bool | None:
+    """True, False, the default if blank, or None if the text is neither."""
+    text = (value or "").strip().lower()
+    if not text:
+        return default
+    return {"true": True, "yes": True, "1": True,
+            "false": False, "no": False, "0": False}.get(text)
 
 
 def load_config() -> Config:
@@ -65,7 +76,10 @@ def load_config() -> Config:
         raise RtcError(f"USERNAME in {path} is not a valid user name")
     if not values["USERPATH"].startswith("/"):
         raise RtcError(f"USERPATH in {path} must be an absolute path")
-    # The remote home directory is USERPATH/USERNAME.
+    remote_ssh = parse_bool(values.get("REMOTE_SSH"), default=True)
+    if remote_ssh is None:
+        raise RtcError(f"REMOTE_SSH in {path} must be true or false")
+    # The home directory on the seedbox is USERPATH/USERNAME.
     home = f"{values['USERPATH'].rstrip('/')}/{username}"
 
     return Config(
@@ -75,4 +89,5 @@ def load_config() -> Config:
         http_pswd=values.get("HTTP_PSWD") or "",
         rtcontrol=values.get("RTCONTROL") or f"{home}/bin/rtcontrol",
         watch_dir=(values.get("WATCH_DIR") or f"{home}/downloads/watch/rtorrent").rstrip("/"),
+        remote_ssh=remote_ssh,
     )

@@ -7,7 +7,7 @@ import pytest
 from rich.console import Console
 
 from conftest import DOWNLOADS, HOSTNAME, SSH_HOST, USER, USERPATH, WEB_URL, record
-from rtc import cli, download, remote, upload, watch
+from rtc import cli, download, remote, runner, upload, watch
 from rtc.cli import main
 from rtc.config import load_config
 from rtc.items import make_item
@@ -167,7 +167,7 @@ def test_get_downloads_multi_file_item_with_auth(fake_ssh, monkeypatch, tmp_path
         return fake_ssh(argv, **kwargs)
 
     fake_ssh.records = [record(name="Show", path=f"{DOWNLOADS}/Show", is_multi_file=True)]
-    monkeypatch.setattr(remote.subprocess, "run", ssh)
+    monkeypatch.setattr(runner.subprocess, "run", ssh)
     monkeypatch.setattr(download.urllib.request, "urlopen", serve)
 
     assert main(["-n", "show", "--get", "-o", str(tmp_path / "out")]) == 0

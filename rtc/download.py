@@ -65,13 +65,14 @@ def fetch_file(url: str, target: Path, size: int, auth: str, advance) -> None:
     part.replace(target)
 
 
-def download_item(config: Config, item: Item, dest: Path, progress: Progress) -> None:
+def download_item(config: Config, runner: remote.Runner, item: Item, dest: Path,
+                  progress: Progress) -> None:
     if not item.is_complete:
         raise RtcError("not complete on the server yet")
     if item.url is None:
         raise RtcError("has no web URL (path is empty or outside USERPATH)")
 
-    files = remote.list_files(config.ssh_host, item.path)
+    files = remote.list_files(runner, item.path)
     if not files:
         raise RtcError("no files found on the server")
 
@@ -106,7 +107,8 @@ def confirm(items: list[Item]) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
-def download_items(config: Config, items: list[Item], dest: Path, assume_yes: bool) -> int:
+def download_items(config: Config, runner: remote.Runner, items: list[Item], dest: Path,
+                   assume_yes: bool) -> int:
     """Download every item; return the exit code."""
     if not config.http_pswd:
         raise RtcError("Set HTTP_PSWD in .env to download")
@@ -126,7 +128,7 @@ def download_items(config: Config, items: list[Item], dest: Path, assume_yes: bo
     with Progress(*columns, console=console) as progress:
         for item in items:
             try:
-                download_item(config, item, dest, progress)
+                download_item(config, runner, item, dest, progress)
             except RtcError as exc:
                 failed += 1
                 console.print(f"rtc: {clean(item.name)}: {exc}", markup=False,

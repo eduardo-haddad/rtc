@@ -5,14 +5,14 @@ For developers and coding agents. For install and everyday commands, see the
 
 ## What it is
 
-`rtc` is a Python CLI that runs on a local machine and manages rtorrent on a
-remote seedbox. It lists torrents, adds them through a watch folder,
+`rtc` is a Python CLI that manages rtorrent on a seedbox. It runs either on
+another computer, over SSH (`REMOTE_SSH=true`, the default), or on the seedbox
+itself (`REMOTE_SSH=false`). It lists torrents, adds them through a watch folder,
 flushes that folder, removes them, and downloads completed items over HTTPS.
 
-`rtc` installs nothing on the seedbox, but **pyrosimple must already be
-installed there**: `rtc` runs its `rtcontrol` and `rtxmlrpc` commands over SSH.
-It is not a dependency in `pyproject.toml`, which lists only what the local
-machine needs.
+**pyrosimple must already be installed on the seedbox** in both modes: `rtc` runs
+its `rtcontrol` and `rtxmlrpc` commands. It is not a dependency in
+`pyproject.toml`, because `rtc` never imports it.
 
 ## Rules for changes
 
@@ -20,8 +20,11 @@ machine needs.
   before acting, and send one full info hash per command. There is no stop.
 - **Do not delete, upload or flush on the real server without the owner's permission.**
   Listing is read-only and safe.
-- **Never put user input into a remote shell command.** Filtering happens in
-  Python.
+- **Never put user input into a shell command**, over SSH or locally. Filtering
+  happens in Python.
+- **Keep the two modes behind `runner.py`.** Other modules must not check
+  `remote_ssh` or call `ssh`. The one exception is `--get`, which `cli.run`
+  refuses in local mode.
 - **Never request the `tracker` field or dump all fields.** Tracker URLs can
   contain a private passkey. Use `alias` (the tracker domain).
 - **Never print or log download URLs passed to `-t`** beyond the host name, or
@@ -30,7 +33,7 @@ machine needs.
   `Authorization` header, over HTTPS.
 - Do not commit `.env`.
 
-## Remote environment
+## Seedbox environment
 
 `rtc` expects this on the server:
 
@@ -44,7 +47,7 @@ machine needs.
 `rtcontrol` is called by absolute path because `~/bin` may not be on `PATH` in a
 non-interactive SSH session.
 
-`<home>` is `USERPATH/user`, with the user being `USERNAME`. SSH connects to
+`<home>` is `USERPATH/user`, with the user being `USERNAME`. In remote mode, SSH connects to
 `USERNAME@HOSTNAME`, and the web login uses the same user. `load_config`
 builds the paths; `RTCONTROL` and `WATCH_DIR` in `.env` override them. Keep
 real host names, user names and paths out of the code, tests and docs.
@@ -57,18 +60,22 @@ argv -> cli.run -> config.load_config (.env)
           |-- list:  remote.query -> items.make_item -> select -> sort_items
           |                                                |
           |                              output.render <---+---> download.download_items
-          |                              (table/pretty/json)     (ssh find + HTTPS)
+          |                              (table/pretty/json)     (find + HTTPS)
           |
           |-- remove: delete.delete_items -> remote.remove (rtcontrol), then query again
           |
-          '-- change: remote.flush, then upload.add_torrents -> remote.upload (scp + mv)
+          '-- change: remote.flush, then upload.add_torrents -> remote.upload (copy + mv)
+
+remote.* -> runner.run / runner.put -> SSHRunner   (ssh, scp)   REMOTE_SSH=true
+                                    -> LocalRunner (/bin/sh, cp) REMOTE_SSH=false
 ```
 
 | Module | Responsibility | Touches network |
 |---|---|---|
 | `cli.py` | arguments, validation, exit codes | no |
 | `config.py` | find and read `.env` | no |
-| `remote.py` | every `ssh` and `scp` call | yes |
+| `runner.py` | run a command or copy a file, over SSH or locally | yes (SSH mode) |
+| `remote.py` | the commands run on the seedbox, and parsing their output | no (calls the runner) |
 | `items.py` | parse records, status, URL, filter, sort | no |
 | `output.py` | table, pretty and JSON rendering | no |
 | `upload.py` | fetch and validate `.torrent` files | yes (URLs) |
@@ -90,25 +97,37 @@ argv -> cli.run -> config.load_config (.env)
 ### config
 - `load_config()`: returns a frozen `Config`. Requires `HOSTNAME`, `USERNAME`
   and `USERPATH`; `HTTP_PSWD` is needed only for `--get`. `Config.ssh_host` and
-  `Config.web_url` are derived from them.
+  `Config.web_url` are derived from them. `REMOTE_SSH` defaults to true; a value
+  that is not true/false, yes/no or 1/0 is an error.
 - `env_candidates()`: `RTC_ENV` if set, otherwise the project `.env`, then
   `~/.config/rtc/.env`. Never depends on the current directory.
 
 Values come from `dotenv_values(interpolate=False)`, so the shell's own
 `HOSTNAME` cannot override the file and `$` in a password survives.
 
+### runner
+- `make_runner(config)`: `SSHRunner` or `LocalRunner`. In local mode it stops if
+  `rtcontrol` is not on this machine, so a wrong setting touches nothing.
+- `run(command, timeout, prompt)`: run a shell command. `prompt=False` means SSH
+  must not ask for a password; it has no effect locally.
+- `put(local, dest)`: copy a file to the seedbox (`scp` or `cp`).
+- `session()`: a runner whose commands share one SSH connection (ControlMaster).
+  Locally it is the same runner.
+
 ### remote
-- `query(host, rtcontrol)`: one `rtcontrol` call for all torrents; returns a list of dicts.
-- `list_files(host, path)`: `(relative name, size)` for each file of an item,
+The first argument of each function that runs something is a runner.
+
+- `query(runner, rtcontrol, timeout, prompt)`: one `rtcontrol` call for all torrents; returns a list of dicts.
+- `list_files(runner, path)`: `(relative name, size)` for each file of an item,
   using `find`. The path comes from rtorrent and is shell-quoted.
-- `upload(host, watch_dir, local, name)`: `scp` to `name.part`, then `mv` to `name`, so
+- `upload(runner, watch_dir, local, name)`: copies to `name.part`, then `mv` to `name`, so
   rtorrent never reads a partial file. On failure it removes that `.part` only.
-- `remove(host, rtcontrol, info_hash, data)`: `rtcontrol --delete` or `--cull`,
+- `remove(runner, rtcontrol, info_hash, data)`: `rtcontrol --delete` or `--cull`,
   with `--yes hash=...`. Refuses anything but a 40-character hex hash.
-- `flush(host, watch_dir)`: deletes `*.torrent` files directly inside the watch folder.
+- `flush(runner, watch_dir)`: deletes `*.torrent` files directly inside the watch folder.
 
 ### delete
-- `delete_items(config, items, everything, data, assume_yes)`: shows the items,
+- `delete_items(config, runner, items, everything, data, assume_yes)`: shows the items,
   asks, removes them one by one, then queries again and reports any still listed.
 - `--cull` deletes only the torrent's own files, then empty folders. It returns
   successfully without removing anything if the item's directory is missing,
@@ -142,9 +161,9 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   is a hyperlink to the item's URL; a tracker message sits indented below it.
 
 ### watch
-- `cli.watch_items(...)`: opens `remote.shared_connection` (ssh
-  ControlMaster) and passes a fetch function to `watch`. Only its first query
-  may prompt for a password; later ones use `BatchMode` and a 30s timeout.
+- `cli.watch_items(...)`: opens `runner.session()` and passes a fetch function to
+  `watch`. Only its first query may prompt for a password; later ones use
+  `prompt=False` and a 30s timeout.
 - `watch(fetch, interval, ...)`: redraws with rich `Live` until Ctrl+C. The first
   failure is raised; later ones keep the last results on screen.
 - `Tracker.pick(items)`: incomplete items, plus ones that finished while watched,
@@ -157,14 +176,14 @@ It and `--active` are the only list options allowed with `-t` and `--flush`
 (`--active` only together with `-w`). `Item.down` is bytes per second; `Item.eta` is derived from it.
 
 ### upload
-- `add_torrents(host, watch_dir, sources)`: handles each source on its own and returns the
+- `add_torrents(runner, watch_dir, sources)`: handles each source on its own and returns the
   number that failed.
 - `read_source(source)`: local file or http(s) URL, at most 20 MB, and it must
   start with `b"d"`.
 - `safe_name(stem)`: generated remote file name. URL file names are not reused.
 
 ### download
-- `download_items(config, items, dest, assume_yes)`: needs `HTTP_PSWD`;
+- `download_items(config, runner, items, dest, assume_yes)`: needs `HTTP_PSWD`;
   asks before downloading more than one item.
 - `download_item(...)`: skips incomplete items; lists files, then fetches each.
 - `fetch_file(url, target, size, auth, advance)`: writes `target.part`, resumes
@@ -178,7 +197,7 @@ It and `--active` are the only list options allowed with `-t` and `--flush`
 <home>/bin/rtcontrol -q // --json -o name,hash,is_open,is_active,is_complete,d_hashing,message,size,done,uploaded,ratio,d_creation_date,custom_addtime,directory,path,alias,down,is_multi_file
 ```
 
-The same SSH command then asks `rtxmlrpc` (next to `rtcontrol`) for seed counts,
+The same shell command then asks `rtxmlrpc` (next to `rtcontrol`) for seed counts,
 after a `##rtc-seeds` marker line:
 
 ```
@@ -231,7 +250,8 @@ time as `YYYY-MM-DD HH:MM:SS`.
 
 Tests never contact the seedbox. In `tests/conftest.py`, `FakeSSH` replaces
 `subprocess.run`, `record()` builds a record with the real field types, and a
-temporary `.env` is set through `RTC_ENV`. HTTP is mocked per test. Keep
+temporary `.env` is set through `RTC_ENV`. HTTP is mocked per test. `tests/test_local.py`
+runs local mode for real, against a fake `rtcontrol` in a temporary folder. Keep
 `record()` in step with what `rtcontrol` really returns.
 
 For a live check, `rtc` with no arguments is read-only.
@@ -244,6 +264,7 @@ As of 2026-12-24:
   including resume; and fetching one file from a multi-file item.
 - `-e`, `-d` and `-dd`: reported working by the owner. Automated tests use a
   fake server.
+- Local mode (`REMOTE_SSH=false`) has not been run on a real seedbox yet.
 - Tested with mocks only: upload, flush, `--get` of a whole folder, and `--get`
   by ID.
 - Clicking a name opens the URL in a browser, which may play a video instead of
