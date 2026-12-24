@@ -69,6 +69,7 @@ argv -> cli.run -> config.load_config (.env)
 | `output.py` | table, pretty and JSON rendering | no |
 | `upload.py` | fetch and validate `.torrent` files | yes (URLs) |
 | `download.py` | HTTPS downloads with resume | yes |
+| `watch.py` | live view for `-w` | no (calls the fetch function it is given) |
 
 `RtcError` (in `__init__.py`) carries messages that are safe to show the user.
 `cli.main` catches it and exits 1.
@@ -118,6 +119,19 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   not read as markup.
 - `build_table(items, width)`: drops columns as the terminal narrows. The name
   is a hyperlink to the item's URL; a tracker message sits indented below it.
+
+### watch
+- `cli.watch_downloads(...)`: opens `remote.shared_connection` (ssh
+  ControlMaster) and passes a fetch function to `watch`. Only its first query
+  may prompt for a password; later ones use `BatchMode` and a 30s timeout.
+- `watch(fetch, interval, ...)`: redraws with rich `Live` until Ctrl+C. The first
+  failure is raised; later ones keep the last results on screen.
+- `Tracker.pick(items)`: incomplete items, plus ones that finished while watched,
+  plus ones added since a `-t` upload started.
+
+`-w` watches only when stdout is a terminal, the format is `table` and neither
+`--once` nor `--get` is given. It is the only list option allowed with `-t` and
+`--flush`. `Item.down` is bytes per second; `Item.eta` is derived from it.
 
 ### upload
 - `add_torrents(host, watch_dir, sources)`: handles each source on its own and returns the

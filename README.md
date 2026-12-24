@@ -43,7 +43,10 @@ rtc
 | `rtc` | all items (`-a` or `-all` also work) |
 | `rtc -n ubuntu` | names containing "ubuntu" (literal, ignores case) |
 | `rtc -i 1a2b3c4d` | items by ID (first 4 or more characters of the hash) |
-| `rtc -d` | incomplete items, including stopped and paused |
+| `rtc -w` | watch incomplete items (stopped and paused too) until Ctrl+C |
+| `rtc -w --interval 2` | refresh every 2 seconds (default: 5) |
+| `rtc -w --once` | list incomplete items once |
+| `rtc -t file.torrent -w` | add, then watch |
 | `rtc -s asc` | oldest added first (default: newest first) |
 | `rtc -s size` | largest first |
 | `rtc -s size asc` | smallest first |
@@ -54,6 +57,11 @@ rtc
 | `rtc --flush -t file.torrent` | flush, then add |
 | `rtc -i 1a2b3c4d --get -o ~/Downloads` | download that item |
 | `rtc -n ubuntu --get` | download matching items into this folder |
+
+`-w` redraws one table in place, showing speed and time remaining, over a single
+SSH connection. If a refresh fails, the last results stay on screen. Items that
+finish while you watch stay listed. When piped, or with `--format json` or
+`pretty`, `-w` prints once.
 
 The table drops columns on narrow terminals. In terminals that support
 hyperlinks, the name links to the item's URL. Use `pretty` to see URLs, save

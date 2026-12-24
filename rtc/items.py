@@ -30,11 +30,19 @@ class Item:
     tracker: str
     url: str | None
     is_multi_file: bool
+    down: int = 0  # download rate, bytes per second
 
     @property
     def id(self) -> str:
         """Start of the info hash: short enough to type."""
         return self.hash[:ID_LENGTH]
+
+    @property
+    def eta(self) -> int | None:
+        """Seconds left at the current rate, or None if that is unknown."""
+        if self.is_complete or self.down <= 0:
+            return None
+        return int(self.size * max(0.0, 100 - self.done) / 100 / self.down)
 
 
 def _number(value) -> float:
@@ -111,6 +119,7 @@ def make_item(record: dict, hostname: str, userpath: str) -> Item:
         tracker=_text(record.get("alias")),
         url=build_url(hostname, userpath, path, multi),
         is_multi_file=multi,
+        down=int(_number(record.get("down"))),
     )
 
 

@@ -79,6 +79,64 @@ def to_pretty(items: list[Item]) -> str:
     return "\n\n".join(blocks)
 
 
+def format_speed(rate: int) -> str:
+    if rate <= 0:
+        return "-"
+    if rate < MB:
+        return f"{rate / 1024:.0f} KB/s"
+    return f"{rate / MB:.1f} MB/s"
+
+
+def format_eta(seconds: int | None) -> str:
+    if seconds is None:
+        return "-"
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    if minutes:
+        return f"{minutes}m {seconds:02d}s"
+    return f"{seconds}s"
+
+
+def name_cell(item: Item) -> Text:
+    """The name, linked to its URL, with any tracker message underneath."""
+    # Text objects, so "[...]" in a name is not read as rich markup.
+    name = Text()
+    name.append(clean(item.name), style=f"link {item.url}" if item.url else "")
+    if item.message:
+        # Indented, so it does not look like a row of its own.
+        name.append("\n  └ " + clean(item.message), style="yellow")
+    return name
+
+
+def build_watch_table(items: list[Item], width: int) -> Table:
+    """The columns that matter while a transfer is running."""
+    show_size = width >= 90
+    table = Table(box=box.SIMPLE_HEAD, expand=True, pad_edge=False)
+    table.add_column("ID", no_wrap=True)
+    table.add_column("Name", ratio=1, min_width=16, no_wrap=True, overflow="ellipsis")
+    table.add_column("Status", no_wrap=True)
+    if show_size:
+        table.add_column("Size", justify="right", no_wrap=True)
+    for heading in ("Done", "Speed", "ETA"):
+        table.add_column(heading, justify="right", no_wrap=True)
+    for item in items:
+        row = [item.id, name_cell(item),
+               Text(item.status, style=STATUS_STYLES.get(item.status, ""))]
+        if show_size:
+            row.append(format_size(item.size))
+        downloading = item.status == "downloading"
+        row += [format_done(item.done),
+                format_speed(item.down) if downloading else "-",
+                format_eta(item.eta) if downloading else "-"]
+        table.add_row(*row)
+    return table
+
+
 def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table:
     """A table that fits the width: names are cut short and extra columns drop."""
     show_tracker = width >= 115
@@ -105,13 +163,7 @@ def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table
         table.add_column("Tracker", max_width=20, no_wrap=True, overflow="ellipsis")
 
     for item in items:
-        # Text objects, so "[...]" in a name is not read as rich markup.
-        name = Text()
-        name.append(clean(item.name), style=f"link {item.url}" if item.url else "")
-        if item.message:
-            # Indented, so it does not look like a row of its own.
-            name.append("\n  └ " + clean(item.message), style="yellow")
-        row = [item.id, name, Text(item.status, style=STATUS_STYLES.get(item.status, ""))]
+        row = [item.id, name_cell(item), Text(item.status, style=STATUS_STYLES.get(item.status, ""))]
         if show_size:
             row.append(format_size(item.size))
         if show_done:

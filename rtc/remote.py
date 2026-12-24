@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import RtcError
@@ -22,7 +25,7 @@ NO_MATCH_EXIT = 44
 SSH_OPTIONS = ["-o", "ConnectTimeout=15"]
 
 
-def _run(argv: list[str]) -> subprocess.CompletedProcess:
+def _run(argv: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             argv,
@@ -30,13 +33,38 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
             capture_output=True,
             encoding="utf-8",
             errors="replace",
+            timeout=timeout,
         )
     except FileNotFoundError:
         raise RtcError(f"'{argv[0]}' was not found on this computer") from None
+    except subprocess.TimeoutExpired:
+        raise RtcError(f"{argv[0]} timed out after {timeout:.0f}s") from None
 
 
-def ssh(host: str, command: str) -> subprocess.CompletedProcess:
-    return _run(["ssh", *SSH_OPTIONS, host, command])
+def ssh(host: str, command: str, options: tuple = (),
+        timeout: float | None = None) -> subprocess.CompletedProcess:
+    return _run(["ssh", *SSH_OPTIONS, *options, host, command], timeout)
+
+
+@contextmanager
+def shared_connection(host: str):
+    """Yield ssh options that make repeated commands reuse one connection."""
+    # A unix socket path must be short, so not the long default temp directory.
+    folder = tempfile.mkdtemp(prefix="rtc-", dir="/tmp")
+    options = (
+        "-o", "ControlMaster=auto",
+        "-o", f"ControlPath={folder}/%C",
+        "-o", "ControlPersist=60",
+        "-o", "ServerAliveInterval=5",
+        "-o", "ServerAliveCountMax=3",
+    )
+    try:
+        yield options
+    finally:
+        try:
+            _run(["ssh", *options, "-O", "exit", host], timeout=5)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _failure(what: str, result: subprocess.CompletedProcess) -> RtcError:
@@ -48,8 +76,9 @@ def query_command(rtcontrol: str) -> str:
     return f"{shlex.quote(rtcontrol)} -q // --json -o {QUERY_FIELDS}"
 
 
-def query(host: str, rtcontrol: str) -> list[dict]:
-    result = ssh(host, query_command(rtcontrol))
+def query(host: str, rtcontrol: str, options: tuple = (),
+          timeout: float | None = None) -> list[dict]:
+    result = ssh(host, query_command(rtcontrol), options, timeout)
     if result.returncode == NO_MATCH_EXIT:
         return []
     if result.returncode != 0:

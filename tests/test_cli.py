@@ -1,13 +1,16 @@
 import io
 import json
+import time
 import urllib.error
 
 import pytest
+from rich.console import Console
 
 from conftest import DOWNLOADS, HOSTNAME, SSH_HOST, USER, USERPATH, record
-from rtc import download, remote, upload
+from rtc import cli, download, remote, upload, watch
 from rtc.cli import main
 from rtc.config import load_config
+from rtc.items import make_item
 
 
 def test_config_ignores_shell_hostname():
@@ -248,3 +251,95 @@ def test_get_without_a_filter_is_refused(fake_ssh):
     with pytest.raises(SystemExit):
         main(["--get"])
     assert fake_ssh.calls == []
+
+
+def watching(monkeypatch, steps):
+    """Pretend stdout is a terminal; run each step between refreshes, then Ctrl+C."""
+    steps = iter(steps)
+
+    def sleep(seconds):
+        step = next(steps, None)
+        if step is None:
+            raise KeyboardInterrupt
+        step()
+
+    real = watch.watch
+    console = Console(width=120, force_terminal=True, record=True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(cli, "watch",
+                        lambda fetch, interval: real(fetch, interval, console, sleep))
+    return console
+
+
+def queries(fake_ssh):
+    return [c for c in fake_ssh.calls if "rtcontrol" in c[-1]]
+
+
+def test_watch_watches_and_reuses_one_connection(fake_ssh, monkeypatch):
+    fake_ssh.records = [record(name="Busy", is_complete=False, done=50.0,
+                               size=2 * 1024**2, down=1024)]
+    console = watching(monkeypatch, [lambda: None])
+    assert main(["-w"]) == 0
+    first, second = queries(fake_ssh)
+    path = next(a for a in first if a.startswith("ControlPath="))
+    assert path in second and "BatchMode=yes" in second and "BatchMode=yes" not in first
+    assert fake_ssh.calls[-1][-3:-1] == ["-O", "exit"]
+    text = console.export_text()
+    assert "Busy" in text and "1 KB/s" in text and "17m 04s" in text
+
+
+def test_watch_keeps_last_results_when_a_refresh_fails(fake_ssh, monkeypatch):
+    fake_ssh.records = [record(name="Busy", is_complete=False)]
+
+    def break_ssh():
+        fake_ssh.returncode, fake_ssh.stderr = 255, "connection lost"
+
+    console = watching(monkeypatch, [break_ssh])
+    assert main(["-w"]) == 0
+    after = console.export_text().split("Refresh failed")[1]
+    assert "connection lost" in after and "Busy" in after
+
+
+def test_first_query_failure_exits_with_the_error(fake_ssh, monkeypatch, capsys):
+    fake_ssh.returncode, fake_ssh.stderr = 255, "no route"
+    watching(monkeypatch, [])
+    assert main(["-w"]) == 1
+    assert "no route" in capsys.readouterr().err
+
+
+def test_upload_then_watch(fake_ssh, monkeypatch, tmp_path):
+    torrent = tmp_path / "x.torrent"
+    torrent.write_bytes(b"de")
+    fake_ssh.records = [record(name="JustAdded", custom_addtime=str(int(time.time()))),
+                        record(name="OldDone", hash="B" * 40)]
+    console = watching(monkeypatch, [])
+    assert main(["-t", str(torrent), "-w"]) == 0
+    assert fake_ssh.calls[0][0] == "scp"
+    text = console.export_text()
+    assert "JustAdded" in text and "OldDone" not in text
+
+
+def test_finished_items_stay_in_the_watch():
+    tracker = watch.Tracker()
+    busy = make_item(record(is_complete=False), HOSTNAME, USERPATH)
+    done = make_item(record(), HOSTNAME, USERPATH)
+    assert tracker.pick([busy]) == [busy]
+    assert tracker.pick([done]) == [done]
+    assert watch.Tracker().pick([done]) == []
+
+
+@pytest.mark.parametrize("flags", [["--once"], ["--format", "json"]])
+def test_watch_can_still_print_once(flags, fake_ssh, monkeypatch, capsys):
+    fake_ssh.records = [record(name="Busy", is_complete=False), record(name="Done")]
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    assert main(["-w", *flags]) == 0
+    out = capsys.readouterr().out
+    assert "Busy" in out and "Done\"" not in out
+    assert len(fake_ssh.calls) == 1
+
+
+@pytest.mark.parametrize("argv", [["-a", "--once"], ["-w", "--interval", "0"],
+                                  ["-t", "x", "-n", "y"]])
+def test_bad_watch_arguments(argv):
+    with pytest.raises(SystemExit):
+        main(argv)
