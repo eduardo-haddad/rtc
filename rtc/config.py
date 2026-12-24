@@ -19,12 +19,20 @@ from . import RtcError
 @dataclass(frozen=True)
 class Config:
     hostname: str
+    username: str
     userpath: str
-    ssh_host: str
-    http_user: str = ""
     http_pswd: str = field(default="", repr=False)
     rtcontrol: str = ""
     watch_dir: str = ""
+
+    @property
+    def ssh_host(self) -> str:
+        return f"{self.username}@{self.hostname}"
+
+    @property
+    def web_url(self) -> str:
+        # Always https: the password is sent with each download.
+        return f"https://{self.hostname}"
 
 
 def env_candidates() -> list[Path]:
@@ -46,25 +54,24 @@ def load_config() -> Config:
 
     # interpolate=False keeps a "$" in a password as it is.
     values = dotenv_values(path, interpolate=False)
-    missing = [k for k in ("HOSTNAME", "USERPATH", "SSH_HOST") if not values.get(k)]
+    missing = [k for k in ("HOSTNAME", "USERNAME", "USERPATH") if not values.get(k)]
     if missing:
-        raise RtcError(f"Missing {', '.join(missing)} in {path}")
-    if values["SSH_HOST"].startswith("-"):
-        raise RtcError(f"SSH_HOST in {path} must not start with '-'")
-
-    user, at, _ = values["SSH_HOST"].partition("@")
-    if not at or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", user):
-        raise RtcError(f"SSH_HOST in {path} must look like user@host")
+        raise RtcError(f"Missing {', '.join(missing)} in {path} (see .env.example)")
+    hostname, username = values["HOSTNAME"], values["USERNAME"]
+    # Both go into the ssh target, so neither may look like an option or a path.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", hostname):
+        raise RtcError(f"HOSTNAME in {path} must be a bare host name, such as host.example")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", username):
+        raise RtcError(f"USERNAME in {path} is not a valid user name")
     if not values["USERPATH"].startswith("/"):
         raise RtcError(f"USERPATH in {path} must be an absolute path")
-    # The remote home directory is USERPATH/user.
-    home = f"{values['USERPATH'].rstrip('/')}/{user}"
+    # The remote home directory is USERPATH/USERNAME.
+    home = f"{values['USERPATH'].rstrip('/')}/{username}"
 
     return Config(
-        hostname=values["HOSTNAME"],
+        hostname=hostname,
+        username=username,
         userpath=values["USERPATH"],
-        ssh_host=values["SSH_HOST"],
-        http_user=values.get("HTTP_USER") or "",
         http_pswd=values.get("HTTP_PSWD") or "",
         rtcontrol=values.get("RTCONTROL") or f"{home}/bin/rtcontrol",
         watch_dir=(values.get("WATCH_DIR") or f"{home}/downloads/watch/rtorrent").rstrip("/"),

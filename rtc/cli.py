@@ -136,14 +136,14 @@ def run(argv: list[str] | None = None) -> int:
             return status
 
     def to_items(records: list[dict]) -> list:
-        items = [make_item(r, config.hostname, config.userpath) for r in records]
+        items = [make_item(r, config.web_url, config.userpath) for r in records]
         return sort_items(select(items, args.name, False, args.id, args.error,
                                  args.tracker), sort_key, ascending)
 
     if deleting:
         with remote.shared_connection(config.ssh_host) as options:
             records = remote.query(config.ssh_host, config.rtcontrol, options)
-            everything = [make_item(r, config.hostname, config.userpath) for r in records]
+            everything = [make_item(r, config.web_url, config.userpath) for r in records]
             return delete_items(config, to_items(records), everything,
                                 args.delete_data, args.yes, options)
 

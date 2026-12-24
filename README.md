@@ -4,9 +4,37 @@ Manage rtorrent on a remote seedbox over SSH.
 
 For architecture and notes for developers, see [docs/overview.md](docs/overview.md).
 
+## Requirements on the seedbox
+
+You need two programs on the seedbox. `rtc` installs neither:
+
+1. **rtorrent**, the torrent client.
+2. **[pyrosimple](https://kannibalox.github.io/pyrosimple/)**, a package of
+   command line tools for rtorrent.
+
+`rtcontrol` and `rtxmlrpc` are **not separate installs**. They are two of the
+commands that come with pyrosimple:
+
+| Command | `rtc` uses it to | If it is missing |
+|---|---|---|
+| `rtcontrol` | list and delete torrents | listing and deleting fail |
+| `rtxmlrpc` | get seed counts | Seeds shows `-` |
+
+`rtc` looks for both in `USERPATH/USERNAME/bin`.
+
+pyrosimple is not in `pyproject.toml` because your own machine never uses it.
+To check the seedbox, with your own login in place of `user@host`:
+
+```bash
+ssh user@host '~/bin/rtcontrol --version; ls ~/bin/rtxmlrpc'
+```
+
+If `rtcontrol` is somewhere else, set `RTCONTROL` in `.env`; `rtxmlrpc` is
+expected in the same folder.
+
 ## Install
 
-Needs Python 3.9 or newer, `ssh` and `scp`. From this folder:
+On your own machine, you need Python 3.9 or newer, `ssh` and `scp`. From this folder:
 
 ```bash
 python3 -m venv .venv
@@ -26,8 +54,32 @@ Make sure `~/.local/bin` is on your `PATH`.
 cp -n .env.example .env && chmod 600 .env
 ```
 
-Then edit `.env`. Set up an SSH key for the seedbox, or `ssh` will ask for your
-password on every command (uploading asks twice per torrent).
+Then edit `.env`.
+
+### SSH keys (strongly recommended)
+
+Set up an SSH key so that logins need no password. Without one, `ssh` asks for
+your seedbox password every time you run `rtc`, and some commands ask more than
+once:
+
+| Command | Password prompts |
+|---|---|
+| listing, `-w`, `-d`, `-dd`, `--flush` | 1 |
+| `-t` | 2 per torrent |
+| `--get` | 1, plus 1 per item |
+
+Options used together add up. To create a key and copy it to the seedbox, run
+these, with `USERNAME` and `HOSTNAME` from your `.env` in place of `user@host`:
+
+```bash
+ssh-keygen -t ed25519
+```
+
+```bash
+ssh-copy-id user@host
+```
+
+If you give the key a passphrase, `ssh-agent` can remember it for you.
 
 `rtc` looks for `.env` in this project folder, then in `~/.config/rtc/.env`,
 wherever you run it from. `RTC_ENV=/path/to/file` overrides both.
@@ -75,7 +127,7 @@ The table drops columns on narrow terminals. In terminals that support
 hyperlinks, the name links to the item's URL. Use `pretty` to see URLs, save
 paths and creation dates.
 
-`--get` downloads over HTTPS using `HTTP_USER` and `HTTP_PSWD`. It lists the
+`--get` downloads over HTTPS using `USERNAME` and `HTTP_PSWD`. It lists the
 files over SSH, resumes partial downloads (`*.part`), skips incomplete items,
 and asks before downloading more than one match (`--yes` skips the question).
 

@@ -5,14 +5,14 @@ import time
 import pytest
 from rich.console import Console
 
-from conftest import DOWNLOADS, HOSTNAME, USERPATH, record
+from conftest import DOWNLOADS, WEB_URL, USERPATH, record
 from rtc.items import make_item
 from rtc.output import (build_table, format_done, format_size, format_time,
                         to_json, to_pretty)
 
 
 def item(**overrides):
-    return make_item(record(**overrides), HOSTNAME, USERPATH)
+    return make_item(record(**overrides), WEB_URL, USERPATH)
 
 
 @pytest.mark.parametrize("size, expected", [
@@ -87,7 +87,7 @@ def test_warning_is_indented_under_its_item():
 
 
 def test_table_shows_seeds_instead_of_ratio():
-    item = make_item(record(seeds=424), HOSTNAME, USERPATH)
+    item = make_item(record(seeds=424), WEB_URL, USERPATH)
     console = Console(width=130, record=True, file=io.StringIO())
     console.print(build_table([item], 130))
     text = console.export_text()

@@ -82,7 +82,7 @@ def status_of(record: dict) -> str:
     return "seeding"
 
 
-def build_url(hostname: str, userpath: str, path: str, is_multi_file: bool) -> str | None:
+def build_url(web_url: str, userpath: str, path: str, is_multi_file: bool) -> str | None:
     """Web URL for a remote path, or None if the path is not under USERPATH."""
     prefix = userpath.rstrip("/") + "/"
     if not path.startswith(prefix):
@@ -90,13 +90,13 @@ def build_url(hostname: str, userpath: str, path: str, is_multi_file: bool) -> s
     rest = path[len(prefix):].lstrip("/")
     if not rest:
         return None
-    url = hostname.rstrip("/") + "/" + quote(rest, safe="/", errors="replace")
+    url = web_url.rstrip("/") + "/" + quote(rest, safe="/", errors="replace")
     if is_multi_file and not url.endswith("/"):
         url += "/"
     return url
 
 
-def make_item(record: dict, hostname: str, userpath: str) -> Item:
+def make_item(record: dict, web_url: str, userpath: str) -> Item:
     path = _text(record.get("path"))
     multi = _flag(record.get("is_multi_file"))
     if path:
@@ -118,7 +118,7 @@ def make_item(record: dict, hostname: str, userpath: str) -> Item:
         path=path,
         save_path=save_path,
         tracker=_text(record.get("alias")),
-        url=build_url(hostname, userpath, path, multi),
+        url=build_url(web_url, userpath, path, multi),
         is_multi_file=multi,
         down=int(_number(record.get("down"))),
         seeds=record.get("seeds"),

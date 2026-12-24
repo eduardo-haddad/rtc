@@ -9,8 +9,10 @@ For developers and coding agents. For install and everyday commands, see the
 remote seedbox. It lists torrents, adds them through a watch folder,
 flushes that folder, removes them, and downloads completed items over HTTPS.
 
-Nothing is installed on the seedbox. `rtc` uses `ssh`, `scp` and the
-`rtcontrol` command that is already there.
+`rtc` installs nothing on the seedbox, but **pyrosimple must already be
+installed there**: `rtc` runs its `rtcontrol` and `rtxmlrpc` commands over SSH.
+It is not a dependency in `pyproject.toml`, which lists only what the local
+machine needs.
 
 ## Rules for changes
 
@@ -35,14 +37,15 @@ Nothing is installed on the seedbox. `rtc` uses `ssh`, `scp` and the
 | Item | Value |
 |---|---|
 | Client | rtorrent, with `custom_addtime` recorded (ruTorrent does this) |
-| rtcontrol | from pyrosimple, at `<home>/bin/rtcontrol` |
+| pyrosimple | `<home>/bin/rtcontrol` (list and delete) and `rtxmlrpc` in the same folder (seed counts) |
 | Watch folder | `<home>/downloads/watch/rtorrent` |
-| Web server | files under `USERPATH` are served at `HOSTNAME`, behind HTTP basic auth |
+| Web server | files under `USERPATH` are served at `https://HOSTNAME`, behind HTTP basic auth |
 
 `rtcontrol` is called by absolute path because `~/bin` may not be on `PATH` in a
 non-interactive SSH session.
 
-`<home>` is `USERPATH/user`, with the user taken from `SSH_HOST`. `load_config`
+`<home>` is `USERPATH/user`, with the user being `USERNAME`. SSH connects to
+`USERNAME@HOSTNAME`, and the web login uses the same user. `load_config`
 builds the paths; `RTCONTROL` and `WATCH_DIR` in `.env` override them. Keep
 real host names, user names and paths out of the code, tests and docs.
 
@@ -85,8 +88,9 @@ argv -> cli.run -> config.load_config (.env)
 - `main(argv)`: entry point; turns errors into exit codes.
 
 ### config
-- `load_config()`: returns a frozen `Config`. Requires `HOSTNAME`, `USERPATH`
-  and `SSH_HOST`; `HTTP_USER` and `HTTP_PSWD` are needed only for `--get`.
+- `load_config()`: returns a frozen `Config`. Requires `HOSTNAME`, `USERNAME`
+  and `USERPATH`; `HTTP_PSWD` is needed only for `--get`. `Config.ssh_host` and
+  `Config.web_url` are derived from them.
 - `env_candidates()`: `RTC_ENV` if set, otherwise the project `.env`, then
   `~/.config/rtc/.env`. Never depends on the current directory.
 
@@ -158,8 +162,8 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
 - `safe_name(stem)`: generated remote file name. URL file names are not reused.
 
 ### download
-- `download_items(config, items, dest, assume_yes)`: needs credentials and an
-  `https` `HOSTNAME`; asks before downloading more than one item.
+- `download_items(config, items, dest, assume_yes)`: needs `HTTP_PSWD`;
+  asks before downloading more than one item.
 - `download_item(...)`: skips incomplete items; lists files, then fetches each.
 - `fetch_file(url, target, size, auth, advance)`: writes `target.part`, resumes
   with a `Range` request, and renames once the size matches. The auth header is

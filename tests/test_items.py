@@ -1,11 +1,11 @@
 import pytest
 
-from conftest import DOWNLOADS, HOSTNAME, USER, USERPATH, record
+from conftest import DOWNLOADS, WEB_URL, USER, USERPATH, record
 from rtc.items import build_url, make_item, select, sort_items, status_of
 
 
 def item(**overrides):
-    return make_item(record(**overrides), HOSTNAME, USERPATH)
+    return make_item(record(**overrides), WEB_URL, USERPATH)
 
 
 @pytest.mark.parametrize("overrides, expected", [
@@ -22,21 +22,21 @@ def test_status_precedence(overrides, expected):
 
 @pytest.mark.parametrize("path, multi, expected", [
     (f"{DOWNLOADS}/Some.File.mkv", False,
-     f"{HOSTNAME}/{USER}/downloads/Some.File.mkv"),
+     f"{WEB_URL}/{USER}/downloads/Some.File.mkv"),
     (f"{DOWNLOADS}/A Show [1080p] #1?%", True,
-     f"{HOSTNAME}/{USER}/downloads/A%20Show%20%5B1080p%5D%20%231%3F%25/"),
+     f"{WEB_URL}/{USER}/downloads/A%20Show%20%5B1080p%5D%20%231%3F%25/"),
     (f"{DOWNLOADS}/Música.flac", False,
-     f"{HOSTNAME}/{USER}/downloads/M%C3%BAsica.flac"),
+     f"{WEB_URL}/{USER}/downloads/M%C3%BAsica.flac"),
     ("", False, None),
     (f"{USERPATH}0/other/file", False, None),
 ])
 def test_build_url(path, multi, expected):
-    assert build_url(HOSTNAME, USERPATH, path, multi) == expected
+    assert build_url(WEB_URL, USERPATH, path, multi) == expected
 
 
 def test_build_url_uses_exactly_one_slash():
-    url = build_url(HOSTNAME + "/", USERPATH + "/", f"{USERPATH}/u/f", False)
-    assert url == f"{HOSTNAME}/u/f"
+    url = build_url(WEB_URL + "/", USERPATH + "/", f"{USERPATH}/u/f", False)
+    assert url == f"{WEB_URL}/u/f"
 
 
 def test_string_fields_are_parsed():

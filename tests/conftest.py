@@ -6,10 +6,11 @@ import pytest
 from rtc import remote
 
 # A made-up server. Nothing here comes from a real setup.
-HOSTNAME = "https://box.example"
+HOSTNAME = "box.example"
+WEB_URL = f"https://{HOSTNAME}"
 USERPATH = "/home"
 USER = "alice"
-SSH_HOST = f"{USER}@box.example"
+SSH_HOST = f"{USER}@{HOSTNAME}"
 DOWNLOADS = f"{USERPATH}/{USER}/downloads"
 
 
@@ -69,8 +70,8 @@ def fake_ssh(monkeypatch):
 def env_file(tmp_path, monkeypatch):
     path = tmp_path / "test.env"
     path.write_text(
-        f"HOSTNAME={HOSTNAME}\nUSERPATH={USERPATH}\nSSH_HOST={SSH_HOST}\n"
-        "HTTP_USER=tester\nHTTP_PSWD='p$w#d'\n"
+        f"HOSTNAME={HOSTNAME}\nUSERNAME={USER}\nUSERPATH={USERPATH}\n"
+        "HTTP_PSWD='p$w#d'\n"
     )
     monkeypatch.setenv("RTC_ENV", str(path))
     # A shell's own HOSTNAME must not win over the file.

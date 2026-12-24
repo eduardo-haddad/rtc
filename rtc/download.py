@@ -8,7 +8,6 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
 
 from rich.console import Console
 from rich.progress import (BarColumn, DownloadColumn, Progress, TextColumn,
@@ -76,20 +75,20 @@ def download_item(config: Config, item: Item, dest: Path, progress: Progress) ->
     if not files:
         raise RtcError("no files found on the server")
 
-    token = base64.b64encode(f"{config.http_user}:{config.http_pswd}".encode()).decode()
+    token = base64.b64encode(f"{config.username}:{config.http_pswd}".encode()).decode()
     root_name = PurePosixPath(item.path).name
     task = progress.add_task(clean(item.name), total=sum(size for _, size in files))
 
     for relative, size in files:
         remote_path = f"{item.path.rstrip('/')}/{relative}" if relative else item.path
-        url = build_url(config.hostname, config.userpath, remote_path, False)
+        url = build_url(config.web_url, config.userpath, remote_path, False)
         target = local_path(dest, root_name, relative)
         try:
             fetch_file(url, target, size, f"Basic {token}",
                        lambda n: progress.advance(task, n))
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
-                raise RtcError("web login rejected; check HTTP_USER and HTTP_PSWD") from None
+                raise RtcError("web login rejected; check USERNAME and HTTP_PSWD") from None
             raise RtcError(f"HTTP {exc.code} for {target.name}") from None
         except (OSError, http.client.HTTPException) as exc:
             raise RtcError(f"download of {target.name} failed: {exc}") from None
@@ -109,10 +108,8 @@ def confirm(items: list[Item]) -> bool:
 
 def download_items(config: Config, items: list[Item], dest: Path, assume_yes: bool) -> int:
     """Download every item; return the exit code."""
-    if not config.http_user or not config.http_pswd:
-        raise RtcError("Set HTTP_USER and HTTP_PSWD in .env to download")
-    if urlsplit(config.hostname).scheme != "https":
-        raise RtcError("HOSTNAME must use https, so the password is not sent in clear text")
+    if not config.http_pswd:
+        raise RtcError("Set HTTP_PSWD in .env to download")
     if not items:
         print("No matching items.", file=sys.stderr)
         return 1

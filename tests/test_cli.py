@@ -6,7 +6,7 @@ import urllib.error
 import pytest
 from rich.console import Console
 
-from conftest import DOWNLOADS, HOSTNAME, SSH_HOST, USER, USERPATH, record
+from conftest import DOWNLOADS, HOSTNAME, SSH_HOST, USER, USERPATH, WEB_URL, record
 from rtc import cli, download, remote, upload, watch
 from rtc.cli import main
 from rtc.config import load_config
@@ -33,11 +33,19 @@ def test_server_paths_can_be_overridden(env_file):
     assert (config.rtcontrol, config.watch_dir) == ("/opt/rtcontrol", "/srv/watch")
 
 
-@pytest.mark.parametrize("host", ["box.example", "../x@box.example", "@box.example"])
-def test_ssh_host_needs_a_safe_user(host, env_file, fake_ssh):
-    env_file.write_text(env_file.read_text().replace(SSH_HOST, host))
+@pytest.mark.parametrize("key,value", [
+    ("USERNAME", "../x"), ("USERNAME", "-oProxyCommand=x"), ("USERNAME", "a@b"),
+    ("HOSTNAME", "https://box.example"), ("HOSTNAME", "-box"), ("HOSTNAME", "box.example/x"),
+])
+def test_host_and_user_must_be_safe(key, value, env_file, fake_ssh):
+    old = {"USERNAME": USER, "HOSTNAME": HOSTNAME}[key]
+    env_file.write_text(env_file.read_text().replace(f"{key}={old}", f"{key}={value}"))
     assert main(["--flush"]) == 1
     assert fake_ssh.calls == []
+
+
+def test_web_url_is_always_https():
+    assert load_config().web_url == WEB_URL
 
 
 def test_list_queries_once_and_never_sends_input(fake_ssh, capsys):
@@ -164,7 +172,7 @@ def test_get_downloads_multi_file_item_with_auth(fake_ssh, monkeypatch, tmp_path
 
     assert main(["-n", "show", "--get", "-o", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "Show" / "sub" / "a b.txt").read_bytes() == b"hello"
-    assert seen[0].full_url == f"{HOSTNAME}/{USER}/downloads/Show/sub/a%20b.txt"
+    assert seen[0].full_url == f"{WEB_URL}/{USER}/downloads/Show/sub/a%20b.txt"
     assert seen[0].unredirected_hdrs["Authorization"].startswith("Basic ")
 
 
@@ -321,8 +329,8 @@ def test_upload_then_watch(fake_ssh, monkeypatch, tmp_path):
 
 def test_finished_items_stay_in_the_watch():
     tracker = watch.Tracker()
-    busy = make_item(record(is_complete=False), HOSTNAME, USERPATH)
-    done = make_item(record(), HOSTNAME, USERPATH)
+    busy = make_item(record(is_complete=False), WEB_URL, USERPATH)
+    done = make_item(record(), WEB_URL, USERPATH)
     assert tracker.pick([busy]) == [busy]
     assert tracker.pick([done]) == [done]
     assert watch.Tracker().pick([done]) == []
