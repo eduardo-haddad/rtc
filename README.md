@@ -35,18 +35,20 @@ wherever you run it from. `RTC_ENV=/path/to/file` overrides both.
 ## Use
 
 ```bash
-rtc -a
+rtc
 ```
 
 | Command | What it does |
 |---|---|
-| `rtc -a` (or `-all`) | all items |
+| `rtc` | all items (`-a` or `-all` also work) |
 | `rtc -n ubuntu` | names containing "ubuntu" (literal, ignores case) |
 | `rtc -i 1a2b3c4d` | items by ID (first 4 or more characters of the hash) |
 | `rtc -d` | incomplete items, including stopped and paused |
-| `rtc -a -s asc` | oldest added first (default: newest first) |
-| `rtc -a --format pretty` | every field, one block per item |
-| `rtc -a --format json \| jq '.[].name'` | raw values for scripts |
+| `rtc -s asc` | oldest added first (default: newest first) |
+| `rtc -s size` | largest first |
+| `rtc -s size asc` | smallest first |
+| `rtc --format pretty` | every field, one block per item |
+| `rtc --format json \| jq '.[].name'` | raw values for scripts |
 | `rtc -t file.torrent 'https://…'` | add torrents (quote URLs) |
 | `rtc --flush` | delete `*.torrent` files in the watch folder |
 | `rtc --flush -t file.torrent` | flush, then add |

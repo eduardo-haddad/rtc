@@ -77,7 +77,8 @@ argv -> cli.run -> config.load_config (.env)
 
 ### cli
 - `build_parser()`: the argument definitions.
-- `run(argv)`: validates flag combinations, then lists, downloads or changes.
+- `run(argv)`: validates flag combinations, then lists (the default), downloads
+  or changes.
 - `main(argv)`: entry point; turns errors into exit codes.
 
 ### config
@@ -105,8 +106,8 @@ Values come from `dotenv_values(interpolate=False)`, so the shell's own
   multi-file items. Returns `None` if the path is empty or outside `USERPATH`.
 - `select(items, name, downloading, ids)`: filters combine (all must match).
   Each ID is a hash prefix of 4 or more characters matching exactly one item.
-- `sort_items(items, order)`: by added time; items without one go last in both
-  directions.
+- `sort_items(items, key, ascending)`: by `added` or `size`, newest or largest
+  first by default; items without a value go last in both directions.
 
 `Item.id` is the first 8 characters of the info hash.
 
@@ -171,7 +172,7 @@ time as `YYYY-MM-DD HH:MM:SS`.
 |---|---|
 | 0 | success, including an empty list |
 | 1 | error, any failed upload or download, or a download not confirmed |
-| 2 | bad arguments, or no action given |
+| 2 | bad arguments |
 | 130 | interrupted |
 
 ## Testing
@@ -185,7 +186,7 @@ Tests never contact the seedbox. In `tests/conftest.py`, `FakeSSH` replaces
 temporary `.env` is set through `RTC_ENV`. HTTP is mocked per test. Keep
 `record()` in step with what `rtcontrol` really returns.
 
-For a live check, `rtc -a` is read-only.
+For a live check, `rtc` with no arguments is read-only.
 
 ## Status and limits
 

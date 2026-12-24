@@ -138,12 +138,12 @@ def select(items: list[Item], name: str | None = None, downloading: bool = False
     return items
 
 
-def sort_items(items: list[Item], order: str = "added") -> list[Item]:
-    """Sort by added time. "asc" is oldest first, anything else newest first.
+def sort_items(items: list[Item], key: str = "added", ascending: bool = False) -> list[Item]:
+    """Sort by "added" time or "size". The default is newest or largest first.
 
-    Items with no added time always go last.
+    Items with no value always go last.
     """
-    dated = [i for i in items if i.added is not None]
-    undated = [i for i in items if i.added is None]
-    dated.sort(key=lambda i: i.added, reverse=order != "asc")
-    return dated + undated
+    known = [i for i in items if getattr(i, key) is not None]
+    unknown = [i for i in items if getattr(i, key) is None]
+    known.sort(key=lambda i: getattr(i, key), reverse=not ascending)
+    return known + unknown

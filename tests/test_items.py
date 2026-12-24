@@ -73,18 +73,17 @@ def test_downloading_includes_stopped_and_paused():
     assert [i.name for i in select(items, downloading=True)] == ["stopped", "paused", "active"]
 
 
-@pytest.mark.parametrize("order, expected", [
-    ("added", ["new", "old", "none"]),
-    ("desc", ["new", "old", "none"]),
-    ("asc", ["old", "new", "none"]),
+@pytest.mark.parametrize("ascending, expected", [
+    (False, ["new", "old", "none"]),
+    (True, ["old", "new", "none"]),
 ])
-def test_sort_is_numeric_with_unknown_last(order, expected):
+def test_sort_is_numeric_with_unknown_last(ascending, expected):
     items = [
         item(name="none", custom_addtime=""),
         item(name="old", custom_addtime="999\n"),
         item(name="new", custom_addtime="1000\n"),
     ]
-    assert [i.name for i in sort_items(items, order)] == expected
+    assert [i.name for i in sort_items(items, "added", ascending)] == expected
 
 
 @pytest.mark.parametrize("value, expected", [(True, True), (False, False), (1, True), (0, False)])

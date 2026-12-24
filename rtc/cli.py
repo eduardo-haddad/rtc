@@ -28,9 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="items by ID (the start of the info hash)")
     show.add_argument("-d", "--downloading", action="store_true",
                       help="items that are not complete")
-    show.add_argument("-a", "-all", "--all", action="store_true", help="all items")
-    show.add_argument("-s", "--sort", choices=["added", "desc", "asc"], default="added",
-                      help="by time added; added/desc: newest first (default), asc: oldest first")
+    show.add_argument("-a", "-all", "--all", action="store_true", help="all items (the default)")
+    show.add_argument("-s", "--sort", nargs="+", choices=["added", "size", "asc", "desc"],
+                      default=[], metavar="WORD",
+                      help="sort by 'added' (default) or 'size', optionally followed by "
+                           "'asc' or 'desc' (default: newest or largest first)")
     show.add_argument("--format", choices=["table", "pretty", "json"], default="table")
 
     add = parser.add_argument_group("add")
@@ -49,19 +51,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def sort_order(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, bool]:
+    """Turn the words after -s into (key, ascending)."""
+    keys = [w for w in words if w in ("added", "size")]
+    directions = [w for w in words if w in ("asc", "desc")]
+    if len(keys) > 1 or len(directions) > 1:
+        parser.error("-s takes one of added/size and one of asc/desc")
+    return (keys or ["added"])[0], directions == ["asc"]
+
+
 def run(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    sort_key, ascending = sort_order(parser, args.sort)
 
-    listing = args.all or args.downloading or args.name is not None or bool(args.id)
+    # Listing everything is the default, so -a changes nothing.
+    filtered = args.downloading or args.name is not None or bool(args.id)
     changing = args.flush or bool(args.torrent)
-    if not listing and not changing:
-        if args.get:
-            parser.error("--get needs -i ID or -n STRING")
-        parser.print_help()
-        return 2
-    if listing and changing:
-        parser.error("use -t/--flush separately from -n/-i/-d/-a")
+    if changing and (filtered or args.all or args.get):
+        parser.error("use -t/--flush separately from listing and --get")
     if args.get and not (args.name or args.id):
         parser.error("--get needs -i ID or -n STRING")
     if not args.get and (args.output or args.yes):
@@ -79,12 +87,13 @@ def run(argv: list[str] | None = None) -> int:
 
     items = [make_item(r, config.hostname, config.userpath)
              for r in remote.query(config.ssh_host, config.rtcontrol)]
-    items = sort_items(select(items, args.name, args.downloading, args.id), args.sort)
+    items = sort_items(select(items, args.name, args.downloading, args.id),
+                       sort_key, ascending)
 
     if args.get:
         dest = Path(args.output or ".").expanduser().resolve()
         return download_items(config, items, dest, args.yes)
-    render(items, args.format)
+    render(items, args.format, sort_key)
     return 0
 
 

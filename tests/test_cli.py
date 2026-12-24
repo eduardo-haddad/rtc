@@ -212,3 +212,39 @@ def test_bad_ids_are_refused_before_any_download(value, message, fake_ssh, capsy
     assert main(["-i", value, "--get"]) == 1
     assert message in capsys.readouterr().err
     assert len(fake_ssh.calls) == 1
+
+
+@pytest.mark.parametrize("words, expected", [
+    ([], ["new-small", "old-big"]),
+    (["asc"], ["old-big", "new-small"]),
+    (["desc"], ["new-small", "old-big"]),
+    (["size"], ["old-big", "new-small"]),
+    (["size", "asc"], ["new-small", "old-big"]),
+    (["asc", "size"], ["new-small", "old-big"]),
+])
+def test_sort_words(words, expected, fake_ssh, capsys):
+    fake_ssh.records = [record(name="old-big", size=900, custom_addtime="1"),
+                        record(name="new-small", size=100, custom_addtime="2")]
+    flags = ["-s", *words] if words else []
+    assert main(["-a", "--format", "json", *flags]) == 0
+    assert [i["name"] for i in json.loads(capsys.readouterr().out)] == expected
+
+
+@pytest.mark.parametrize("words", [["size", "added"], ["asc", "desc"], ["name"]])
+def test_bad_sort_words(words):
+    with pytest.raises(SystemExit):
+        main(["-a", "-s", *words])
+
+
+@pytest.mark.parametrize("argv", [[], ["--format", "json"], ["-s", "size"]])
+def test_listing_all_is_the_default(argv, fake_ssh, capsys):
+    fake_ssh.records = [record(name="one"), record(name="two")]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "one" in out and "two" in out
+
+
+def test_get_without_a_filter_is_refused(fake_ssh):
+    with pytest.raises(SystemExit):
+        main(["--get"])
+    assert fake_ssh.calls == []

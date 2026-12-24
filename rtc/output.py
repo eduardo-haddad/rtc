@@ -79,12 +79,14 @@ def to_pretty(items: list[Item]) -> str:
     return "\n\n".join(blocks)
 
 
-def build_table(items: list[Item], width: int) -> Table:
+def build_table(items: list[Item], width: int, sort_key: str = "added") -> Table:
     """A table that fits the width: names are cut short and extra columns drop."""
     show_tracker = width >= 115
     show_uploaded = width >= 95
     show_ratio = width >= 90
-    show_size = width >= 85
+    # The column being sorted on stays visible; "Done" makes room for it.
+    show_size = width >= 85 or sort_key == "size"
+    show_done = width >= 85 or sort_key != "size"
 
     table = Table(box=box.SIMPLE_HEAD, expand=True, pad_edge=False)
     table.add_column("ID", no_wrap=True)
@@ -92,7 +94,8 @@ def build_table(items: list[Item], width: int) -> Table:
     table.add_column("Status", no_wrap=True)
     if show_size:
         table.add_column("Size", justify="right", no_wrap=True)
-    table.add_column("Done", justify="right", no_wrap=True)
+    if show_done:
+        table.add_column("Done", justify="right", no_wrap=True)
     if show_uploaded:
         table.add_column("Uploaded", justify="right", no_wrap=True)
     if show_ratio:
@@ -111,7 +114,8 @@ def build_table(items: list[Item], width: int) -> Table:
         row = [item.id, name, Text(item.status, style=STATUS_STYLES.get(item.status, ""))]
         if show_size:
             row.append(format_size(item.size))
-        row.append(format_done(item.done))
+        if show_done:
+            row.append(format_done(item.done))
         if show_uploaded:
             row.append(format_size(item.uploaded))
         if show_ratio:
@@ -123,7 +127,7 @@ def build_table(items: list[Item], width: int) -> Table:
     return table
 
 
-def render(items: list[Item], fmt: str) -> None:
+def render(items: list[Item], fmt: str, sort_key: str = "added") -> None:
     if fmt == "json":
         print(to_json(items))
         return
@@ -134,4 +138,4 @@ def render(items: list[Item], fmt: str) -> None:
         print(to_pretty(items))
         return
     width = shutil.get_terminal_size((120, 24)).columns
-    Console(width=width).print(build_table(items, width))
+    Console(width=width).print(build_table(items, width, sort_key))
